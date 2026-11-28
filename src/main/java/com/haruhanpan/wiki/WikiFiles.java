@@ -21,12 +21,12 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 하루위키 이미지 파일. 내용은 데이터 폴더의 files/{id} 에, 정보는 wiki_files 표에 둔다.
+ * 첨부 파일 (하루위키 이미지 · 하루여행 티켓). 내용은 데이터 폴더의 files/{id} 에, 정보는 wiki_files 표에 둔다.
  * 권한 검사는 하지 않는다 (부르는 쪽이 SpaceService.require 로 먼저 확인한다).
  * <ul>
- *   <li>이미지(PNG·JPEG·GIF·WebP)만 받는다. 파일 이름이 아니라 앞부분 바이트로 형식을 확인한다 (SVG 는 스크립트가 들어갈 수 있어 받지 않음)</li>
+ *   <li>이미지(PNG·JPEG·GIF·WebP)만 받는다. 티켓은 PDF 도. 파일 이름이 아니라 앞부분 바이트로 형식을 확인한다 (SVG 는 스크립트가 들어갈 수 있어 받지 않음)</li>
  *   <li>디스크에서 지우는 것은 DB 트랜잭션이 끝난 뒤에 한다 (되돌려졌는데 파일만 사라지는 일이 없도록)</li>
- *   <li>페이지에서 지운 이미지는 하루 뒤 정리한다 ({@link #purgeUnreferenced}, 일일 백업 때)</li>
+ *   <li>페이지·티켓에서 빠진 파일은 하루 뒤 정리한다 ({@link #purgeUnreferenced}, 일일 백업 때)</li>
  * </ul>
  */
 @Service
@@ -34,6 +34,7 @@ public class WikiFiles {
 
 	private static final Logger log = LoggerFactory.getLogger(WikiFiles.class);
 	public static final long MAX_BYTES = 10L * 1024 * 1024;
+	public static final String PDF = "application/pdf";
 
 	private final JdbcClient jdbc;
 	private final Path dir;
@@ -46,14 +47,18 @@ public class WikiFiles {
 	public record StoredFile(String id, String spaceId, String mime, long bytes, Path path) {
 	}
 
-	/** 이미지 하나를 저장하고 id 를 돌려준다. 이미지가 아니거나 너무 크면 IllegalArgumentException */
-	public String store(String spaceId, String pageId, String name, byte[] data, String userId) {
+	/** 이미지(allowPdf 면 PDF 도) 하나를 저장하고 id 를 돌려준다. 형식이 다르거나 너무 크면 IllegalArgumentException */
+	public String store(String spaceId, String pageId, String name, byte[] data, String userId, boolean allowPdf) {
 		if (data.length == 0 || data.length > MAX_BYTES) {
-			throw new IllegalArgumentException("이미지는 10MB 까지");
+			throw new IllegalArgumentException("파일은 10MB 까지");
 		}
 		String mime = imageType(data);
+		if (mime == null && allowPdf && isPdf(data)) {
+			mime = PDF;
+		}
 		if (mime == null) {
-			throw new IllegalArgumentException("PNG·JPEG·GIF·WebP 이미지만 올릴 수 있습니다");
+			throw new IllegalArgumentException(allowPdf ? "PNG·JPEG·GIF·WebP 이미지와 PDF 만 올릴 수 있습니다"
+					: "PNG·JPEG·GIF·WebP 이미지만 올릴 수 있습니다");
 		}
 		String id = Ids.newId("f");
 		try {
@@ -105,20 +110,36 @@ public class WikiFiles {
 		}
 	}
 
+	/** ids 중 이 공간에 있는 파일 id (티켓이 다른 공간의 파일을 가리키지 못하게) */
+	public List<String> existingIn(String spaceId, Collection<String> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		return jdbc.sql("SELECT id FROM wiki_files WHERE space_id = :sid AND id IN (:ids)")
+			.param("sid", spaceId).param("ids", ids).query(String.class).list();
+	}
+
+	/** 하루여행 티켓을 지울 때 그 파일들도 지운다 */
+	public void delete(String spaceId, Collection<String> ids) {
+		deleteRows(existingIn(spaceId, ids));
+	}
+
 	public void deleteAllIn(String spaceId) {
 		deleteRows(jdbc.sql("SELECT id FROM wiki_files WHERE space_id = :sid").param("sid", spaceId).query(String.class).list());
 	}
 
-	/** 하루 넘게 어느 페이지에도 쓰이지 않은 이미지를 지운다. @return 지운 수 */
+	/** 하루 넘게 어느 위키 페이지에도, 하루여행 티켓에도 쓰이지 않은 파일을 지운다. @return 지운 수 */
 	public int purgeUnreferenced() {
 		String before = Instant.now().minus(Duration.ofDays(1)).toString();
 		List<Map<String, Object>> old = jdbc.sql("SELECT id, space_id FROM wiki_files WHERE created_at < :before")
 			.param("before", before)
 			.query((rs, n) -> Map.<String, Object>of("id", rs.getString("id"), "sid", rs.getString("space_id")))
 			.list();
-		List<String> unused = old.stream().filter(f -> jdbc.sql(
-				"SELECT COUNT(*) FROM notes WHERE space_id = :sid AND content LIKE :pat")
-			.param("sid", f.get("sid")).param("pat", "%/files/" + f.get("id") + "%")
+		List<String> unused = old.stream().filter(f -> jdbc.sql("""
+				SELECT (SELECT COUNT(*) FROM notes WHERE space_id = :sid AND content LIKE :page)
+				     + (SELECT COUNT(*) FROM trip_tickets WHERE space_id = :sid AND file_ids LIKE :ticket) FROM dual
+				""")
+			.param("sid", f.get("sid")).param("page", "%/files/" + f.get("id") + "%").param("ticket", "%" + f.get("id") + "%")
 			.query(Integer.class).single() == 0)
 			.map(f -> (String) f.get("id")).toList();
 		deleteRows(unused);
@@ -147,6 +168,11 @@ public class WikiFiles {
 		} else {
 			removeFiles.run();
 		}
+	}
+
+	/** PDF 는 "%PDF-" 로 시작한다 */
+	static boolean isPdf(byte[] b) {
+		return b.length >= 5 && b[0] == '%' && b[1] == 'P' && b[2] == 'D' && b[3] == 'F' && b[4] == '-';
 	}
 
 	/** 앞부분 바이트로 이미지 형식을 판별한다. 모르면 null */

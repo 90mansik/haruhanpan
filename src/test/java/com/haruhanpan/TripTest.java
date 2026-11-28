@@ -1,0 +1,404 @@
+package com.haruhanpan;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.haruhanpan.auth.LoginAttemptService;
+import com.haruhanpan.wiki.WikiFiles;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 하루여행: 여행·장소·티켓·준비물·경비 저장, 권한, 버전 충돌, 입력 검사, 순서, 기간 줄이기, 파일 정리, 정산 */
+@SpringBootTest
+@AutoConfigureMockMvc
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+class TripTest {
+
+	@DynamicPropertySource
+	static void props(DynamicPropertyRegistry registry) {
+		TestSupport.register(registry, "trip" + System.nanoTime());
+	}
+
+	@Autowired
+	MockMvc mvc;
+
+	@Autowired
+	JsonMapper json;
+
+	@Autowired
+	LoginAttemptService attempts;
+
+	@Autowired
+	WikiFiles wikiFiles;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	String team;
+	String base;
+
+	@BeforeEach
+	void createTeamTrip() throws Exception {
+		attempts.reset();
+		team = body(as("haru", post("/api/spaces"), "{\"name\":\"우리집\",\"color\":\"#16a34a\"}")).get("id").asString();
+		signup(invite("editor"), "kim", "김철수");
+		signup(invite("viewer"), "lee", "이영희");
+		base = "/api/trip/spaces/" + team + "/trips/t1";
+		saveTrip("haru", "{\"title\":\"도쿄\",\"destination\":\"일본 도쿄\",\"startDate\":\"2026-12-18\","
+				+ "\"endDate\":\"2026-12-21\",\"timezone\":\"Asia/Tokyo\",\"currency\":\"JPY\",\"rateToKrw\":9.05}")
+			.andExpect(status().isOk());
+	}
+
+	// ───────── 도우미 ─────────
+
+	private ResultActions as(String login, MockHttpServletRequestBuilder req, String content) throws Exception {
+		req.with(user(login)).with(csrf());
+		if (content != null) {
+			req.contentType(MediaType.APPLICATION_JSON).content(content);
+		}
+		return mvc.perform(req);
+	}
+
+	private JsonNode body(ResultActions r) throws Exception {
+		return json.readTree(r.andReturn().getResponse().getContentAsString());
+	}
+
+	private String invite(String role) throws Exception {
+		return body(as("haru", post("/api/spaces/" + team + "/invites"), "{\"role\":\"" + role + "\"}")
+			.andExpect(status().isOk())).get("token").asString();
+	}
+
+	private void signup(String token, String login, String name) throws Exception {
+		mvc.perform(post("/api/invites/accept").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"token\":\"" + token + "\",\"login\":\"" + login + "\",\"name\":\"" + name
+						+ "\",\"password\":\"" + TestSupport.PASSWORD + "\"}"))
+			.andExpect(status().isOk());
+	}
+
+	private String userId(String login) throws Exception {
+		return body(mvc.perform(get("/api/trip/meta").with(user(login)))).get("me").get("id").asString();
+	}
+
+	private ResultActions saveTrip(String login, String content) throws Exception {
+		return as(login, put(base), content);
+	}
+
+	private ResultActions part(String login, String part, String id, String content) throws Exception {
+		return as(login, put(base + "/" + part + "/" + id), content);
+	}
+
+	private JsonNode trip(String login) throws Exception {
+		return body(mvc.perform(get(base).with(user(login))).andExpect(status().isOk()));
+	}
+
+	private static JsonNode find(JsonNode list, String id) {
+		for (JsonNode n : list) {
+			if (id.equals(n.get("id").asString())) {
+				return n;
+			}
+		}
+		return null;
+	}
+
+	private static List<String> ids(JsonNode list) {
+		List<String> ids = new ArrayList<>();
+		list.forEach(n -> ids.add(n.get("id").asString() + "@" + n.get("dayNo").asInt()));
+		return ids;
+	}
+
+	private String upload(String login, String space) throws Exception {
+		return body(mvc.perform(multipart("/api/spaces/" + space + "/files")
+				.file(new MockMultipartFile("file", "ticket.png", "image/png", WikiTest.PNG))
+				.with(user(login)).with(csrf()))
+			.andExpect(status().isOk())).get("file").get("id").asString();
+	}
+
+	static final byte[] PDF = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF".getBytes();
+
+	private ResultActions uploadPdf(String kind) throws Exception {
+		var req = multipart("/api/spaces/" + team + "/files").file(new MockMultipartFile("file", "e-ticket.pdf", "application/pdf", PDF));
+		if (kind != null) {
+			req.param("kind", kind);
+		}
+		return mvc.perform(req.with(user("kim")).with(csrf()));
+	}
+
+	/** 하루가계부 권한 주기 */
+	private void allowLedger(String login) throws Exception {
+		as("haru", put("/api/admin/users/permissions"), "[{\"id\":\"" + userId(login) + "\",\"ledger\":true}]").andExpect(status().isOk());
+	}
+
+	// ───────── 테스트 ─────────
+
+	@Test
+	void 여행_목록과_한_번에_받기() throws Exception {
+		JsonNode meta = body(mvc.perform(get("/api/trip/meta").with(user("lee"))).andExpect(status().isOk()));
+		assertThat(meta.get("trips")).hasSize(1);
+		assertThat(meta.get("trips").get(0).get("title").asString()).isEqualTo("도쿄");
+		assertThat(meta.get("spaces").toString()).contains("members");
+
+		part("kim", "places", "p1", "{\"dayNo\":1,\"sort\":1,\"time\":\"10:00\",\"name\":\"센소지\",\"category\":\"sight\","
+				+ "\"address\":\"東京都台東区浅草2-3-1\",\"moveMode\":\"walk\",\"moveMinutes\":10}").andExpect(status().isOk());
+		part("kim", "checks", "c1", "{\"title\":\"여권\",\"assigneeId\":\"" + userId("lee") + "\"}").andExpect(status().isOk());
+		JsonNode t = trip("lee");
+		assertThat(t.get("trip").get("currency").asString()).isEqualTo("JPY");
+		assertThat(t.get("trip").get("rateToKrw").asDouble()).isEqualTo(9.05);
+		JsonNode p = t.get("places").get(0);
+		assertThat(p.get("name").asString()).isEqualTo("센소지");
+		assertThat(p.get("time").asString()).isEqualTo("10:00");
+		assertThat(p.get("lat").isNull()).isTrue(); // 지도는 2차
+		assertThat(p.get("moveMinutes").asInt()).isEqualTo(10);
+		assertThat(p.get("createdBy").asString()).isEqualTo(userId("kim"));
+		assertThat(t.get("checks").get(0).get("done").asBoolean()).isFalse();
+		assertThat(t.get("tickets")).isEmpty();
+		assertThat(t.get("settlement").get("byCurrency")).isEmpty();
+	}
+
+	@Test
+	void 권한_보기는_조회만_멤버가_아니면_못_봄() throws Exception {
+		trip("lee");
+		saveTrip("lee", "{\"title\":\"x\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-18\"}").andExpect(status().isForbidden());
+		part("lee", "places", "p1", "{\"dayNo\":1,\"name\":\"x\"}").andExpect(status().isForbidden());
+		as("lee", delete(base), null).andExpect(status().isForbidden());
+
+		// kim 은 haru 의 개인 공간 멤버가 아니다
+		as("haru", put("/api/trip/spaces/sp-owner/trips/mine"), "{\"title\":\"혼자\",\"startDate\":\"2026-12-01\",\"endDate\":\"2026-12-02\"}")
+			.andExpect(status().isOk());
+		mvc.perform(get("/api/trip/spaces/sp-owner/trips/mine").with(user("kim"))).andExpect(status().isForbidden());
+		assertThat(body(mvc.perform(get("/api/trip/meta").with(user("kim")))).get("trips")).hasSize(1);
+		// 다른 공간 주소로 남의 여행 id 를 써도 안 됨
+		mvc.perform(get("/api/trip/spaces/" + team + "/trips/mine").with(user("kim"))).andExpect(status().isNotFound());
+		as("kim", put("/api/trip/spaces/" + team + "/trips/mine"), "{\"title\":\"덮기\",\"startDate\":\"2026-12-01\",\"endDate\":\"2026-12-02\"}")
+			.andExpect(status().isBadRequest()); // PK 겹침
+		as("kim", put("/api/trip/spaces/" + team + "/trips/nope/places/p1"), "{\"dayNo\":1,\"name\":\"x\"}").andExpect(status().isNotFound());
+		as("kim", put(base + "/unknown/x1"), "{}").andExpect(status().isNotFound());
+	}
+
+	@Test
+	void 버전이_다르면_409() throws Exception {
+		saveTrip("kim", "{\"title\":\"도쿄 여행\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-21\",\"version\":1}")
+			.andExpect(status().isOk());
+		JsonNode res = body(saveTrip("haru", "{\"title\":\"옛 화면\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-21\",\"version\":1}")
+			.andExpect(status().isConflict()));
+		assertThat(res.get("version").asLong()).isEqualTo(2);
+
+		assertThat(body(part("kim", "checks", "c1", "{\"title\":\"여권\"}")).get("version").asLong()).isEqualTo(1);
+		assertThat(body(part("kim", "checks", "c1", "{\"title\":\"여권\",\"done\":true,\"version\":1}")).get("version").asLong()).isEqualTo(2);
+		part("haru", "checks", "c1", "{\"title\":\"여권 챙기기\",\"version\":1}").andExpect(status().isConflict());
+		assertThat(trip("haru").get("checks").get(0).get("done").asBoolean()).isTrue();
+	}
+
+	@Test
+	void 입력_검사() throws Exception {
+		saveTrip("haru", "{\"title\":\"\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-21\"}").andExpect(status().isBadRequest());
+		saveTrip("haru", "{\"title\":\"x\",\"startDate\":\"2026-12-21\",\"endDate\":\"2026-12-18\"}").andExpect(status().isBadRequest());
+		saveTrip("haru", "{\"title\":\"x\",\"startDate\":\"2026-01-01\",\"endDate\":\"2026-03-02\"}").andExpect(status().isBadRequest()); // 61일
+		saveTrip("haru", "{\"title\":\"x\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-21\",\"currency\":\"YEN\"}").andExpect(status().isBadRequest());
+		saveTrip("haru", "{\"title\":\"x\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-21\",\"timezone\":\"Mars/Base\"}").andExpect(status().isBadRequest());
+		saveTrip("haru", "{\"title\":\"x\",\"startDate\":\"12/18\",\"endDate\":\"2026-12-21\"}").andExpect(status().isBadRequest());
+
+		part("haru", "places", "p1", "{\"dayNo\":5,\"name\":\"x\"}").andExpect(status().isBadRequest()); // 4일 여행
+		part("haru", "places", "p1", "{\"name\":\"x\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"x\",\"time\":\"25:00\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"x\",\"lat\":91}").andExpect(status().isBadRequest());
+		part("haru", "places", "bad id", "{\"dayNo\":1,\"name\":\"x\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"x\",\"category\":\"??\"}").andExpect(status().isOk());
+		assertThat(trip("haru").get("places").get(0).get("category").asString()).isEqualTo("etc");
+
+		part("haru", "checks", "c1", "{\"title\":\"x\",\"assigneeId\":\"u-nobody\"}").andExpect(status().isBadRequest());
+		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":0}").andExpect(status().isBadRequest());
+		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":1.5}").andExpect(status().isBadRequest());
+		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":100,\"paidBy\":\"u-nobody\"}").andExpect(status().isBadRequest());
+		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":100,\"splitWith\":[\"u-nobody\"]}").andExpect(status().isBadRequest());
+		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":100,\"ticketRef\":\"nope\"}").andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void 장소_끌어_옮기기와_기간을_줄이면_마지막_일차로() throws Exception {
+		for (String p : List.of("a:1", "b:1", "c:2", "d:3", "e:4")) {
+			String[] s = p.split(":");
+			part("haru", "places", s[0], "{\"dayNo\":" + s[1] + ",\"name\":\"" + s[0] + "\"}").andExpect(status().isOk());
+		}
+		as("kim", put(base + "/places/order"), "[[\"b\"],[\"c\",\"a\"],[\"d\"],[\"e\"]]").andExpect(status().isOk());
+		assertThat(ids(trip("kim").get("places"))).containsExactly("b@1", "c@2", "a@2", "d@3", "e@4");
+		assertThat(find(trip("kim").get("places"), "a").get("version").asLong()).isEqualTo(1); // 순서만 바꾸면 버전 그대로
+
+		as("kim", put(base + "/places/order"), "[[\"b\"],[],[],[],[\"a\"]]").andExpect(status().isBadRequest()); // 5일차 없음
+		as("kim", put(base + "/places/order"), "[[\"b\",\"b\"]]").andExpect(status().isBadRequest());
+		as("lee", put(base + "/places/order"), "[[\"b\"]]").andExpect(status().isForbidden());
+
+		part("haru", "expenses", "e1", "{\"title\":\"라멘\",\"amount\":1200,\"dayNo\":4}").andExpect(status().isOk());
+		saveTrip("haru", "{\"title\":\"도쿄\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-19\",\"currency\":\"JPY\"}")
+			.andExpect(status().isOk());
+		JsonNode t = trip("haru");
+		assertThat(ids(t.get("places"))).containsExactly("b@1", "c@2", "a@2", "d@2", "e@2");
+		assertThat(t.get("expenses").get(0).get("dayNo").asInt()).isEqualTo(2);
+	}
+
+	@Test
+	void 티켓_파일은_같은_공간_것만_지우면_파일도_지운다() throws Exception {
+		String f1 = upload("kim", team);
+		String f2 = upload("kim", team);
+		String other = upload("haru", "sp-owner");
+		part("kim", "places", "p1", "{\"dayNo\":2,\"name\":\"디즈니랜드\"}").andExpect(status().isOk());
+
+		part("kim", "tickets", "k1", "{\"title\":\"입장권\",\"fileIds\":[\"" + other + "\"]}").andExpect(status().isBadRequest());
+		part("kim", "tickets", "k1", "{\"title\":\"입장권\",\"fileIds\":[]}").andExpect(status().isBadRequest());
+		part("kim", "tickets", "k1", "{\"title\":\"입장권\",\"fileIds\":[\"" + f1 + "\"],\"placeRef\":\"nope\"}").andExpect(status().isBadRequest());
+		part("kim", "tickets", "k1", "{\"title\":\"입장권\",\"category\":\"entry\",\"memo\":\"예약번호 A1\",\"dayNo\":2,"
+				+ "\"placeRef\":\"p1\",\"fileIds\":[\"" + f1 + "\",\"" + f2 + "\"]}").andExpect(status().isOk());
+		part("kim", "expenses", "e1", "{\"title\":\"입장권\",\"amount\":18000,\"ticketRef\":\"k1\"}").andExpect(status().isOk());
+		JsonNode k = trip("lee").get("tickets").get(0);
+		assertThat(k.get("fileIds").toString()).isEqualTo("[\"" + f1 + "\",\"" + f2 + "\"]");
+		assertThat(k.get("placeRef").asString()).isEqualTo("p1");
+
+		// 하루 지나도 티켓이 쓰는 파일은 정리하지 않는다
+		jdbc.sql("UPDATE wiki_files SET created_at = '2000-01-01T00:00:00Z'").update();
+		wikiFiles.purgeUnreferenced();
+		mvc.perform(get("/files/" + f1).with(user("lee"))).andExpect(status().isOk());
+		mvc.perform(get("/files/" + other).with(user("haru"))).andExpect(status().isNotFound()); // 아무도 안 씀
+
+		as("kim", delete(base + "/places/p1"), null).andExpect(status().isOk());
+		assertThat(trip("kim").get("tickets").get(0).get("placeRef").asString()).isEmpty();
+		as("kim", delete(base + "/tickets/k1"), null).andExpect(status().isOk());
+		mvc.perform(get("/files/" + f1).with(user("kim"))).andExpect(status().isNotFound());
+		mvc.perform(get("/files/" + f2).with(user("kim"))).andExpect(status().isNotFound());
+		assertThat(trip("kim").get("expenses").get(0).get("ticketRef").asString()).isEmpty();
+	}
+
+	@Test
+	void 경비와_정산() throws Exception {
+		String haru = userId("haru");
+		String kim = userId("kim");
+		String lee = userId("lee");
+		part("kim", "expenses", "e1", "{\"title\":\"호텔\",\"category\":\"stay\",\"amount\":30000,\"dayNo\":1}").andExpect(status().isOk());
+		part("haru", "expenses", "e2", "{\"title\":\"저녁\",\"amount\":9000,\"paidBy\":\"" + lee + "\",\"splitWith\":[\""
+				+ kim + "\",\"" + lee + "\"]}").andExpect(status().isOk());
+		part("haru", "expenses", "e3", "{\"title\":\"항공\",\"amount\":450000,\"currency\":\"KRW\",\"splitWith\":[\""
+				+ haru + "\",\"" + kim + "\",\"" + lee + "\"]}").andExpect(status().isOk());
+
+		JsonNode t = trip("lee");
+		JsonNode e1 = find(t.get("expenses"), "e1");
+		assertThat(e1.get("currency").asString()).isEqualTo("JPY"); // 비우면 여행 통화
+		assertThat(e1.get("paidBy").asString()).isEqualTo(kim);    // 비우면 저장한 사람
+		assertThat(e1.get("splitWith")).isEmpty();                  // 비우면 멤버 모두
+
+		JsonNode s = t.get("settlement");
+		JsonNode jpy = s.get("byCurrency").get(0); // 통화 이름 순
+		assertThat(jpy.get("currency").asString()).isEqualTo("JPY");
+		assertThat(jpy.get("total").asLong()).isEqualTo(39000);
+		// 호텔 30000 ÷ 3 = 10000 씩, 저녁 9000 ÷ 2 = 4500 씩 → kim +15500, lee −5500, haru −10000
+		assertThat(jpy.get("transfers").toString())
+			.contains("\"from\":\"" + haru + "\",\"to\":\"" + kim + "\",\"amount\":10000")
+			.contains("\"from\":\"" + lee + "\",\"to\":\"" + kim + "\",\"amount\":5500");
+		JsonNode krw = s.get("byCurrency").get(1);
+		assertThat(krw.get("transfers")).hasSize(2);
+		assertThat(s.get("totalKrw").asLong()).isEqualTo(450000 + 352950); // 39000엔 × 9.05
+		assertThat(s.get("unconverted").asInt()).isZero();
+	}
+
+	@Test
+	void 여행을_지우면_딸린_것과_파일까지_팀_공간을_지워도() throws Exception {
+		String f1 = upload("kim", team);
+		part("kim", "places", "p1", "{\"dayNo\":1,\"name\":\"x\"}").andExpect(status().isOk());
+		part("kim", "tickets", "k1", "{\"title\":\"항공권\",\"fileIds\":[\"" + f1 + "\"]}").andExpect(status().isOk());
+		as("kim", delete(base), null).andExpect(status().isOk());
+		mvc.perform(get(base).with(user("kim"))).andExpect(status().isNotFound());
+		mvc.perform(get("/files/" + f1).with(user("kim"))).andExpect(status().isNotFound());
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM trip_places").query(Integer.class).single()).isZero();
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM trip_tickets").query(Integer.class).single()).isZero();
+
+		saveTrip("haru", "{\"title\":\"다시\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-19\"}").andExpect(status().isOk());
+		part("haru", "checks", "c1", "{\"title\":\"여권\"}").andExpect(status().isOk());
+		as("haru", delete("/api/spaces/" + team), null).andExpect(status().isOk());
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM trips").query(Integer.class).single()).isZero();
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM trip_checks").query(Integer.class).single()).isZero();
+	}
+
+	@Test
+	void 티켓은_PDF_도_올린다_위키는_이미지만() throws Exception {
+		uploadPdf(null).andExpect(status().isBadRequest());
+		JsonNode res = body(uploadPdf("ticket").andExpect(status().isOk()));
+		assertThat(res.get("file").get("mime").asString()).isEqualTo("application/pdf");
+		String id = res.get("file").get("id").asString();
+		mvc.perform(get("/files/" + id).with(user("lee")))
+			.andExpect(status().isOk())
+			.andExpect(header().string("Content-Type", "application/pdf"))
+			.andExpect(header().string("Content-Disposition", "inline; filename=\"" + id + ".pdf\""))
+			.andExpect(header().string("X-Content-Type-Options", "nosniff"));
+		part("kim", "tickets", "k1", "{\"title\":\"전자 항공권\",\"category\":\"flight\",\"fileIds\":[\"" + id + "\"]}").andExpect(status().isOk());
+		// 확장자만 PDF 인 다른 파일은 안 됨
+		mvc.perform(multipart("/api/spaces/" + team + "/files").param("kind", "ticket")
+				.file(new MockMultipartFile("file", "x.pdf", "application/pdf", "<html>".getBytes())).with(user("kim")).with(csrf()))
+			.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void 경비를_하루가계부로_보내면_원화로_한_번만() throws Exception {
+		String kim = userId("kim");
+		String lee = userId("lee");
+		part("kim", "expenses", "e1", "{\"title\":\"라멘\",\"amount\":3000,\"dayNo\":2,\"splitWith\":[\"" + kim + "\",\"" + lee + "\"]}").andExpect(status().isOk());
+		part("kim", "expenses", "e2", "{\"title\":\"택시\",\"amount\":1500,\"currency\":\"USD\"}").andExpect(status().isOk()); // 환율 없음
+		part("kim", "expenses", "e3", "{\"title\":\"호텔\",\"amount\":60000,\"splitWith\":[\"" + lee + "\"]}").andExpect(status().isOk()); // kim 몫 없음
+		String ask = "{\"ledgerSpace\":\"" + team + "\",\"ids\":[\"e1\",\"e2\",\"e3\"],\"mineOnly\":true}";
+
+		as("kim", post(base + "/expenses/to-ledger"), ask).andExpect(status().isForbidden()); // 가계부 권한 없음
+		allowLedger("kim");
+		allowLedger("lee");
+		as("lee", post(base + "/expenses/to-ledger"), ask).andExpect(status().isForbidden()); // 가계부 공간 보기 권한
+		JsonNode res = body(as("kim", post(base + "/expenses/to-ledger"), ask).andExpect(status().isOk()));
+		assertThat(res.get("sent").asInt()).isEqualTo(1);
+		assertThat(res.get("skipped").toString()).contains("환율 없음").contains("내 몫 없음");
+
+		JsonNode entries = body(mvc.perform(get("/api/ledger/spaces/" + team).param("month", "2026-12").with(user("kim")))
+			.andExpect(status().isOk())).get("entries");
+		assertThat(entries).hasSize(1);
+		JsonNode e = entries.get(0);
+		assertThat(e.get("date").asString()).isEqualTo("2026-12-19");          // 2일차
+		assertThat(e.get("amount").asLong()).isEqualTo(13575);                 // 1500엔 × 9.05
+		assertThat(e.get("kind").asString()).isEqualTo("variable");
+		assertThat(e.get("major").asString()).isEqualTo("여행");
+		assertThat(e.get("memo").asString()).isEqualTo("도쿄 · 라멘");
+		assertThat(find(trip("kim").get("expenses"), "e1").get("ledgerRef").asString()).isEqualTo(e.get("id").asString());
+
+		// 다시 보내도 건너뜀, 경비를 고쳐도 보낸 기록은 남는다
+		part("kim", "expenses", "e1", "{\"title\":\"라멘 곱빼기\",\"amount\":3000,\"dayNo\":2}").andExpect(status().isOk());
+		assertThat(find(trip("kim").get("expenses"), "e1").get("ledgerRef").asString()).isNotEmpty();
+		res = body(as("kim", post(base + "/expenses/to-ledger"),
+				"{\"ledgerSpace\":\"" + team + "\",\"ids\":[\"e1\"],\"mineOnly\":false}").andExpect(status().isOk()));
+		assertThat(res.get("sent").asInt()).isZero();
+	}
+
+	@Test
+	void 하루한판_데이터에_여행이_오고_화면_주소() throws Exception {
+		JsonNode all = body(mvc.perform(get("/api/all").with(user("lee"))).andExpect(status().isOk()));
+		assertThat(all.get("trips")).hasSize(1);
+		assertThat(all.get("trips").get(0).get("startDate").asString()).isEqualTo("2026-12-18");
+		mvc.perform(get("/trip").with(user("lee"))).andExpect(status().isOk()).andExpect(forwardedUrl("/trip.html"));
+	}
+}

@@ -12,6 +12,7 @@ const S = {
   me: { id: '', name: '', login: '', admin: false }, spaces: [],
   todos: [], events: [], notes: [], snippets: [], routines: [],
   routineChecks: [], holidays: {}, spaceDayOffs: {}, activity: [],
+  trips: [], // 하루여행 (달력 띠)
 };
 const UI = {
   view: 'p', space: null,
@@ -1289,6 +1290,10 @@ function renderCalendar(root) {
   const editable = canEdit();
   const evList = inCur(S.events);
   const todoList = inCur(S.todos);
+  const tripList = inCur(S.trips);
+  const tripsOn = d => tripList.filter(t => t.startDate <= d && d <= t.endDate);
+  const tripUrl = t => `/trip?space=${encodeURIComponent(t.spaceId)}&id=${encodeURIComponent(t.id)}`;
+  const tripDay = (t, d) => Math.round((parse(d) - parse(t.startDate)) / 86400000) + 1;
 
   const cells = [];
   for (let i = 0; i < 42; i++) {
@@ -1299,6 +1304,7 @@ function renderCalendar(root) {
     const tds = todoList.filter(t => t.due === d && !t.done);
     const hol = holidayOn(d);
     const items = [
+      ...tripsOn(d).map(t => `<a class="ev trip" href="${tripUrl(t)}" title="하루여행 · ${esc(t.title)}">🧳 ${esc(t.title)}</a>`),
       ...evs.map(e => `<div class="ev ${isMixed() && !isTeam(e.spaceId) ? 'mine-ev' : ''}" style="background:${esc(e.color || COLORS[0])}" title="${esc(spaceById(e.spaceId).name)}">${isMixed() && !isTeam(e.spaceId) ? '👤' : ''}${e.time ? esc(e.time) + ' ' : ''}${esc(e.title)}</div>`),
       ...tds.map(t => `<div class="td ${d < t0 ? 'over' : ''}">☐ ${esc(t.title)}</div>`),
     ];
@@ -1336,6 +1342,8 @@ function renderCalendar(root) {
         <span class="grow" style="flex:1"></span>
         ${editable ? `<button class="ghost small" data-act="holiday">${selOff ? '휴무일 해제' : '휴무일 지정'}</button>` : ''}
       </div>
+      ${tripsOn(sel).map(t => `<a class="side-item trip-link" href="${tripUrl(t)}"><span class="ev-dot" style="background:var(--s7)"></span>
+        <div><div>🧳 ${esc(t.title)} ${mixedTag(t.spaceId)}</div><div class="muted small">하루여행 · ${tripDay(t, sel)}일차${t.destination ? ' · ' + esc(t.destination) : ''}</div></div></a>`).join('')}
       <h2 class="small muted" style="margin:8px 0 2px">일정</h2>
       ${selEvs.length ? selEvs.map(e => `<div class="side-item" data-ev="${esc(e.id)}">
         <span class="ev-dot" style="background:${esc(e.color || COLORS[0])}"></span>

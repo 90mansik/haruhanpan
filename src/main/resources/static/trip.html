@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>하루여행</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="하루한판">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/" title="홈으로">하루<span>여행</span></a>
+    <div class="tools">
+      <span class="save-state" id="save-state"></span>
+      <a class="btn ghost small" href="/" title="홈 (앱 고르기)">🏠<span class="label-text"> 홈</span></a>
+      <button class="ghost small" id="btn-list" data-m="여행 목록" title="여행 목록">🧳<span class="label-text"> 여행 목록</span></button>
+      <button class="icon" id="btn-theme" data-m="라이트/다크 전환" title="라이트/다크 전환" aria-label="테마 전환">◐</button>
+      <span class="muted small" id="me-name" data-m-info></span>
+      <button class="ghost small" id="btn-logout" data-m="로그아웃">로그아웃</button>
+    </div>
+  </div>
+</header>
+<div class="tp-offline hidden" id="offline-bar" role="status"></div>
+<main id="main"><div class="empty">불러오는 중…</div></main>
+<dialog id="dlg"></dialog>
+<dialog id="viewer" class="tp-viewer"></dialog>
+<script src="/trip.js"></script>
+<script src="/menu.js"></script>
+</body>
+</html>

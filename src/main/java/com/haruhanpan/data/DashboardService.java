@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import com.haruhanpan.trip.TripRepository;
 import com.haruhanpan.wiki.WikiFiles;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -43,15 +44,17 @@ public class DashboardService {
 	private final SpaceService spaces;
 	private final JdbcClient jdbc;
 	private final WikiFiles wikiFiles;
+	private final TripRepository trips;
 
 	public DashboardService(CollectionRepository collections, RoutineRepository routines, ActivityRepository activity,
-			SpaceService spaces, JdbcClient jdbc, WikiFiles wikiFiles) {
+			SpaceService spaces, JdbcClient jdbc, WikiFiles wikiFiles, TripRepository trips) {
 		this.collections = collections;
 		this.routines = routines;
 		this.activity = activity;
 		this.spaces = spaces;
 		this.jdbc = jdbc;
 		this.wikiFiles = wikiFiles;
+		this.trips = trips;
 	}
 
 	/** 내가 속한 모든 공간의 데이터. 항목마다 spaceId 가 붙어 있다 */
@@ -80,6 +83,7 @@ public class DashboardService {
 		List<String> teamIds = mySpaces.stream().filter(s -> "team".equals(s.get("kind")))
 			.map(s -> (String) s.get("id")).toList();
 		data.put("activity", activity.recent(teamIds, 60));
+		data.put("trips", trips.trips(ids)); // 하루여행: 달력 띠 · 홈 카드
 		return data;
 	}
 

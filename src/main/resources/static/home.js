@@ -1,7 +1,8 @@
 'use strict';
-/* 홈: 하루한판 · 하루가계부 고르기. 카드마다 간단한 요약을 보여 준다.
+/* 홈: 하루한판 · 하루가계부 · 하루여행 고르기. 카드마다 간단한 요약을 보여 준다.
  * 하루한판 요약: 내 할 일(개인 공간 전부 + 팀 공간은 나에게 맡겨진 것)과 오늘 루틴 (GET /api/all)
  * 하루가계부 요약: 마지막으로 본 가계부 공간의 이번 달 (GET /api/ledger/spaces/{sid}?month=)
+ * 하루여행 요약: 진행 중이거나 가장 가까운 여행의 D-day (GET /api/all 의 trips)
  */
 
 const $ = s => document.querySelector(s);
@@ -42,6 +43,27 @@ function boardStats(data) {
     + stat('오늘 마감', `${dueToday}개`, dueToday ? 'warn' : '')
     + stat('지난 마감', `${over}개`, over ? 'danger' : '')
     + (routines ? stat('오늘 루틴', `${Math.min(checked, routines)} / ${routines}`) : '');
+}
+
+const parseDay = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 86400000);
+const shortDate = s => { const d = parseDay(s); return `${d.getMonth() + 1}/${d.getDate()}(${WD[d.getDay()]})`; };
+
+/** 진행 중인 여행, 없으면 가장 가까운 다가오는 여행 */
+function tripStats(trips) {
+  const t = today();
+  const upcoming = trips.filter(x => x.endDate >= t).sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const next = upcoming[0];
+  if (!next) {
+    $('#trip-stats').innerHTML = stat('다가오는 여행', '없음') + (trips.length ? stat('다녀온 여행', `${trips.length}개`) : '');
+    return;
+  }
+  const n = daysBetween(t, next.startDate);
+  $('#trip-sub').textContent = next.title + (next.destination ? ` · ${next.destination}` : '');
+  $('#card-trip').href = `/trip?space=${encodeURIComponent(next.spaceId)}&id=${encodeURIComponent(next.id)}`;
+  $('#trip-stats').innerHTML = stat(n > 0 ? '출발까지' : '여행 중', n > 0 ? `D-${n}` : `${1 - n}일차`, n > 0 && n <= 7 ? 'warn' : '')
+    + stat('기간', `${shortDate(next.startDate)} – ${shortDate(next.endDate)}`)
+    + (upcoming.length > 1 ? stat('그다음 여행', `${upcoming.length - 1}개 더`) : '');
 }
 
 /** 이번 달 (월 시작일이 1일이 아니면 오늘이 들어 있는 달로 맞춘다) */
@@ -104,7 +126,7 @@ async function init() {
   } catch (e) {
     if (e.status === 401) { location.replace('/login.html'); return; }
     if (e.status === 403) { location.replace('/board'); return; } // 승인 대기: 하루한판이 안내한다
-    $('#board-stats').innerHTML = $('#ledger-stats').innerHTML = '<span class="muted small">불러오지 못했습니다</span>';
+    $('#board-stats').innerHTML = $('#ledger-stats').innerHTML = $('#trip-stats').innerHTML = '<span class="muted small">불러오지 못했습니다</span>';
     return;
   }
   $('#me-name').textContent = data.me.name || data.me.login;
@@ -116,6 +138,7 @@ async function init() {
     p.classList.remove('hidden');
   }
   boardStats(data);
+  tripStats(data.trips || []);
   if (new URLSearchParams(location.search).get('ledger') === 'denied') {
     $('#notice').textContent = '하루가계부는 사이트 관리자가 허락한 사람만 쓸 수 있어요. 관리자에게 요청해 주세요.';
     $('#notice').classList.remove('hidden');
