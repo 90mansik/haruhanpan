@@ -37,7 +37,11 @@ enum TripPart {
 	EXPENSES("expenses", "trip_expenses", "day_no, created_at, id",
 			num("dayNo", "day_no"), text("title"), text("category"), num("amount"), text("currency"),
 			dec("rateToKrw", "rate_to_krw"), text("paidBy", "paid_by"), list("splitWith", "split_with"),
-			text("ticketRef", "ticket_ref"), readOnly("ledgerRef", "ledger_ref"), text("placeRef", "place_ref"));
+			text("ticketRef", "ticket_ref"), readOnly("ledgerRef", "ledger_ref"), text("placeRef", "place_ref")),
+
+	/** 메모 탭 (body 는 CLOB). 고정한 메모가 먼저 */
+	NOTES("notes", "trip_notes", "pinned DESC, sort_no, created_at, id",
+			text("title"), text("body"), bool("pinned"), dec("sort", "sort_no"));
 
 	enum Kind { TEXT, NUM, DEC, BOOL, LIST }
 

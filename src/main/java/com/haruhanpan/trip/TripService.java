@@ -43,6 +43,7 @@ public class TripService {
 	private static final Pattern CURRENCY = Pattern.compile("^[A-Z]{3}$");
 	static final int MAX_DAYS = 60;
 	private static final int MAX_FILES = 10;
+	private static final int MAX_NOTE = 20000;
 	private static final long MAX_AMOUNT = 999_999_999_999L;
 	private static final Set<String> PLACE_CATEGORIES = Set.of("sight", "food", "shop", "stay", "move", "etc");
 	private static final Set<String> MOVE_MODES = Set.of("walk", "transit", "car", "taxi", "flight", "etc");
@@ -126,6 +127,7 @@ public class TripService {
 			case TICKETS -> toTicket(spaceId, tripId, body, days);
 			case CHECKS -> toCheck(spaceId, body);
 			case EXPENSES -> toExpense(me, spaceId, tripId, body, days, (String) trip.get("currency"));
+			case NOTES -> toNote(body);
 		};
 		String now = Instant.now().toString();
 		long version = trips.upsertPart(part, spaceId, tripId, me.id(), id, clean, expectedVersion(body), now);
@@ -358,6 +360,19 @@ public class TripService {
 		c.put("memo", optional(body.get("memo"), "메모", 1000));
 		c.put("dayNo", day(body.get("dayNo"), days, false));
 		c.put("placeRef", placeRef);
+		c.put("sort", decimal(body.get("sort")));
+		return c;
+	}
+
+	private static Map<String, Object> toNote(Map<String, Object> body) {
+		String text = text(body.get("body"));
+		if (text.length() > MAX_NOTE) {
+			throw new IllegalArgumentException("메모는 " + MAX_NOTE + "자까지");
+		}
+		Map<String, Object> c = new LinkedHashMap<>();
+		c.put("title", required(body.get("title"), "메모 제목", 200));
+		c.put("body", text);
+		c.put("pinned", Boolean.TRUE.equals(body.get("pinned")));
 		c.put("sort", decimal(body.get("sort")));
 		return c;
 	}

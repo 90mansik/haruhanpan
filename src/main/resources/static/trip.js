@@ -455,9 +455,9 @@ function renderTrip(root) {
     </div>
     ${cityChips()}
     <div class="seg tp-tabs" role="tablist">
-      ${[['plan', '🗓 일정'], ['tickets', `🎫 티켓 ${T.data.tickets.length || ''}`], ['checks', `✅ 체크리스트 ${T.data.checks.length ? done + '/' + T.data.checks.length : ''}`],
-        ['expenses', '💴 경비']].map(([k, label]) =>
-        `<button type="button" role="tab" class="${T.tab === k ? 'on' : ''}" data-tab="${k}">${label}</button>`).join('')}
+      ${[['plan', '🗓 일정', ''], ['tickets', '🎫 티켓', T.data.tickets.length || ''], ['checks', '✅ 체크리스트', T.data.checks.length ? done + '/' + T.data.checks.length : ''],
+        ['notes', '📝 메모', (T.data.notes || []).length || ''], ['expenses', '💴 경비', '']].map(([k, label, n]) =>
+        `<button type="button" role="tab" class="${T.tab === k ? 'on' : ''}" data-tab="${k}">${label}${n ? ` <span class="n">${n}</span>` : ''}</button>`).join('')}
     </div>
   </section>
   <div id="tab"></div>`;
@@ -469,7 +469,7 @@ function renderTrip(root) {
   on(root, 'click', '[data-city-day]', el => { T.tab = 'plan'; T.wish = false; T.day = Number(el.dataset.cityDay); render(); });
   on(root, 'click', '[data-act=save-offline]', () => saveNow());
   const tab = $('#tab', root);
-  ({ plan: renderPlan, tickets: renderTickets, checks: renderChecks, expenses: renderExpenses })[T.tab](tab);
+  ({ plan: renderPlan, tickets: renderTickets, checks: renderChecks, notes: renderNotes, expenses: renderExpenses })[T.tab](tab);
 }
 
 /**
@@ -1351,6 +1351,69 @@ function rateOf(e) {
   return null;
 }
 const splitText = e => (e.splitWith.length ? e.splitWith.map(userName).join(', ') : '모두');
+
+// ───────── 메모 탭 ─────────
+/** 메모 글 → HTML: 링크는 새 탭, 전화번호(+34 … / 010-…)는 눌러서 걸기 */
+function linkify(text) {
+  return esc(text).replace(/(https?:\/\/[^\s<]+)|(\+\d[\d\s-]{6,}\d|\b0\d{1,2}-\d{3,4}-\d{4}\b)/g, (m, url, tel) => url
+    ? `<a href="${url}" target="_blank" rel="noopener">${url}</a>`
+    : `<a href="tel:${tel.replace(/[\s-]/g, '')}">${tel}</a>`);
+}
+
+/** 메모 탭: 비상 연락처·현지 말·여행 기록 … (오프라인 저장에도 들어감) */
+function renderNotes(root) {
+  const list = T.data.notes || [];
+  root.innerHTML = `<section class="panel tp-notes">
+    <div class="panel-head"><h2>메모</h2><span class="grow"></span>
+      ${canEdit() ? '<button type="button" class="small" data-act="add">＋ 메모</button>' : ''}</div>
+    ${list.length ? list.map(n => `<article class="tp-note" data-id="${esc(n.id)}">
+      <div class="tp-note-head"><h3>${n.pinned ? '<span title="고정">📌</span> ' : ''}${esc(n.title)}</h3><span class="grow"></span>
+        ${canEdit() ? '<button type="button" class="icon" data-edit title="고치기" aria-label="고치기">✎</button>' : ''}</div>
+      ${n.body ? `<div class="tp-note-body">${linkify(n.body)}</div>` : ''}
+      <div class="muted small">${esc(userName(n.updatedBy))} · ${fmtTime(n.updatedAt)}</div>
+    </article>`).join('') : `<div class="empty">아직 메모가 없어요.${canEdit() ? ' 비상 연락처, 현지에서 쓸 말, 여행 기록 등을 적어 두세요.' : ''}</div>`}
+  </section>`;
+  on(root, 'click', '[data-act=add]', () => noteDialog(null));
+  on(root, 'click', '[data-edit]', el => noteDialog(list.find(n => n.id === el.closest('.tp-note').dataset.id)));
+}
+
+function noteDialog(n) {
+  const isNew = !n;
+  n = n || { id: 'n' + uid(), title: '', body: '', pinned: false, sort: Math.max(0, ...(T.data.notes || []).map(x => x.sort)) + 1 };
+  const dlg = $('#dlg');
+  dlg.innerHTML = `<form method="dialog" autocomplete="off">
+    <h3>${isNew ? '메모 추가' : '메모'}</h3>
+    <div class="fields">
+      <label class="field full"><span>제목 *</span><input type="text" name="title" maxlength="200" required value="${esc(n.title)}" placeholder="예: 비상 연락처"></label>
+      <label class="field full"><span>내용</span><textarea name="body" rows="12" maxlength="20000" placeholder="링크와 전화번호(+34 …)는 눌러서 열 수 있어요">${esc(n.body)}</textarea></label>
+      <label class="field check"><input type="checkbox" name="pinned" ${n.pinned ? 'checked' : ''}><span>📌 맨 위에 고정</span></label>
+    </div>
+    <div class="dlg-acts">
+      ${isNew ? '' : '<button type="button" class="danger" data-act="del">삭제</button>'}
+      <span class="grow"></span>
+      <button type="button" class="ghost" data-act="cancel">취소</button>
+      <button type="submit">저장</button>
+    </div>
+  </form>`;
+  const form = $('form', dlg);
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const f = form.elements;
+    if (!f.title.value.trim()) { f.title.value = ''; f.title.reportValidity(); return; }
+    dlg.close();
+    await send('PUT', `${api()}/notes/${encodeURIComponent(n.id)}`,
+      { title: f.title.value.trim(), body: f.body.value, pinned: f.pinned.checked, sort: n.sort, version: n.version }).catch(() => {});
+  });
+  on(form, 'click', '[data-act]', async el => {
+    if (el.dataset.act === 'cancel') dlg.close();
+    if (el.dataset.act === 'del' && confirm(`"${n.title}" 메모를 지울까요?`)) {
+      dlg.close();
+      await send('DELETE', `${api()}/notes/${encodeURIComponent(n.id)}`).catch(() => {});
+    }
+  });
+  dlg.showModal();
+  if (isNew) form.elements.title.focus();
+}
 
 function renderExpenses(root) {
   const t = trip();

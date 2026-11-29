@@ -1139,3 +1139,15 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
 .tp-group-name { font-weight: 700; font-size: 15px; }
 .tp-group-card .tp-progress { display: block; width: 100%; margin: 2px 0 0; }
 .tp-checks .panel-head .tp-back { margin-right: 2px; }
+/* 하루여행 · 메모 탭 */
+.tp-note { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.tp-note:last-child { border-bottom: 0; }
+.tp-note-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.tp-note-head h3 { font-size: 15px; }
+.tp-note-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; margin-bottom: 6px; }
+.tp-note-body a { font-weight: 600; }
+/* 탭이 5개라 좁은 휴대폰에서는 개수를 숨기고 글자를 줄인다 */
+@media (max-width: 480px) {
+  .tp-tabs button { padding: 6px 4px; font-size: 12.5px; white-space: nowrap; }
+  .tp-tabs .n { display: none; }
+}

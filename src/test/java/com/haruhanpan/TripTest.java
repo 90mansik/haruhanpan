@@ -265,6 +265,20 @@ class TripTest {
 	}
 
 	@Test
+	void 메모() throws Exception {
+		String body = "픽업 콜센터 +34 93 047 7712\\n" + "가".repeat(5000); // 긴 글 (CLOB)
+		part("haru", "notes", "n1", "{\"title\":\"비상 연락처\",\"body\":\"" + body + "\",\"pinned\":true}").andExpect(status().isOk());
+		part("kim", "notes", "n2", "{\"title\":\"현지 말\",\"body\":\"Gracias\"}").andExpect(status().isOk());
+		part("haru", "notes", "n3", "{\"title\":\"\"}").andExpect(status().isBadRequest());
+		part("lee", "notes", "n4", "{\"title\":\"x\"}").andExpect(status().isForbidden());
+		JsonNode notes = trip("lee").get("notes");
+		assertThat(notes.get(0).get("id").asString()).isEqualTo("n1"); // 고정 먼저
+		assertThat(notes.get(0).get("body").asString()).hasSize(5000 + "픽업 콜센터 +34 93 047 7712\n".length());
+		as("haru", delete(base + "/notes/n2"), null).andExpect(status().isOk());
+		assertThat(trip("haru").get("notes")).hasSize(1);
+	}
+
+	@Test
 	void 체크리스트는_목록별로() throws Exception {
 		part("haru", "checks", "c1", "{\"title\":\"카사 바트요 예매\",\"group\":\"예약할 것\"}").andExpect(status().isOk());
 		part("haru", "checks", "c2", "{\"title\":\"여권\"}").andExpect(status().isOk());

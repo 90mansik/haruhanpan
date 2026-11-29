@@ -136,7 +136,7 @@ public class SpaceRepository {
 		for (String table : List.of("ledger_entries", "ledger_recurring", "ledger_categories", "ledger_settings")) {
 			jdbc.sql("DELETE FROM " + table + " WHERE space_id = :sid").param("sid", spaceId).update();
 		}
-		for (String table : List.of("trip_places", "trip_tickets", "trip_checks", "trip_expenses", "trips")) {
+		for (String table : List.of("trip_places", "trip_tickets", "trip_checks", "trip_expenses", "trip_notes", "trips")) {
 			jdbc.sql("DELETE FROM " + table + " WHERE space_id = :sid").param("sid", spaceId).update();
 		}
 		jdbc.sql("DELETE FROM activity WHERE space_id = :sid").param("sid", spaceId).update();
