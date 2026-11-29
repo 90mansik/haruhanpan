@@ -223,7 +223,7 @@ class TripTest {
 		saveTrip("haru", "{\"title\":\"x\",\"startDate\":\"12/18\",\"endDate\":\"2026-12-21\"}").andExpect(status().isBadRequest());
 
 		part("haru", "places", "p1", "{\"dayNo\":5,\"name\":\"x\"}").andExpect(status().isBadRequest()); // 4일 여행
-		part("haru", "places", "p1", "{\"name\":\"x\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"x\",\"area\":\"" + "가".repeat(51) + "\"}").andExpect(status().isBadRequest());
 		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"x\",\"time\":\"25:00\"}").andExpect(status().isBadRequest());
 		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"x\",\"lat\":91}").andExpect(status().isBadRequest());
 		part("haru", "places", "bad id", "{\"dayNo\":1,\"name\":\"x\"}").andExpect(status().isBadRequest());
@@ -236,6 +236,69 @@ class TripTest {
 		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":100,\"paidBy\":\"u-nobody\"}").andExpect(status().isBadRequest());
 		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":100,\"splitWith\":[\"u-nobody\"]}").andExpect(status().isBadRequest());
 		part("haru", "expenses", "e1", "{\"title\":\"x\",\"amount\":100,\"ticketRef\":\"nope\"}").andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void 가고_싶은_곳은_일차_없이_두었다가_그날_고른다() throws Exception {
+		part("haru", "places", "w1", "{\"name\":\"프라도 미술관\",\"area\":\"마드리드\",\"must\":true}").andExpect(status().isOk());
+		part("haru", "places", "w2", "{\"name\":\"산 미겔 시장\",\"area\":\"마드리드\"}").andExpect(status().isOk());
+		part("haru", "places", "a", "{\"dayNo\":1,\"name\":\"호텔\"}").andExpect(status().isOk());
+		JsonNode w1 = find(trip("haru").get("places"), "w1");
+		assertThat(w1.get("dayNo").isNull()).isTrue();
+		assertThat(w1.get("area").asString()).isEqualTo("마드리드");
+		assertThat(w1.get("must").asBoolean()).isTrue();
+		assertThat(find(trip("haru").get("places"), "w2").get("must").asBoolean()).isFalse();
+
+		// 끌어 옮기기·기간 줄이기는 후보를 건드리지 않는다
+		as("kim", put(base + "/places/order"), "[[\"a\"]]").andExpect(status().isOk());
+		saveTrip("haru", "{\"title\":\"도쿄\",\"startDate\":\"2026-12-18\",\"endDate\":\"2026-12-19\",\"currency\":\"JPY\"}")
+			.andExpect(status().isOk());
+		assertThat(find(trip("haru").get("places"), "w2").get("dayNo").isNull()).isTrue();
+
+		// 그날 고르기 → 일차가 붙고, 다시 목록으로 돌려놓을 수 있다
+		part("kim", "places", "w1", "{\"dayNo\":2,\"name\":\"프라도 미술관\",\"area\":\"마드리드\",\"must\":true,\"version\":1}")
+			.andExpect(status().isOk());
+		assertThat(find(trip("haru").get("places"), "w1").get("dayNo").asInt()).isEqualTo(2);
+		part("kim", "places", "w1", "{\"name\":\"프라도 미술관\",\"area\":\"마드리드\",\"version\":2}").andExpect(status().isOk());
+		assertThat(find(trip("haru").get("places"), "w1").get("dayNo").isNull()).isTrue();
+		part("lee", "places", "w3", "{\"name\":\"x\"}").andExpect(status().isForbidden());
+	}
+
+	@Test
+	void 하위_일정은_상위를_따라_다닌다() throws Exception {
+		part("haru", "places", "lunch", "{\"dayNo\":1,\"name\":\"점심 식사\"}").andExpect(status().isOk());
+		part("haru", "places", "a", "{\"dayNo\":2,\"name\":\"호텔\"}").andExpect(status().isOk());
+		// 가고 싶은 곳의 A식당을 점심 식사 아래로: 일차는 상위를 따른다 (3일차를 보내도 1일차)
+		part("haru", "places", "food", "{\"name\":\"A식당\",\"area\":\"도쿄\"}").andExpect(status().isOk());
+		part("kim", "places", "food", "{\"dayNo\":3,\"name\":\"A식당\",\"time\":\"12:30\",\"parentRef\":\"lunch\",\"version\":1}")
+			.andExpect(status().isOk());
+		JsonNode food = find(trip("haru").get("places"), "food");
+		assertThat(food.get("dayNo").asInt()).isEqualTo(1);
+		assertThat(food.get("parentRef").asString()).isEqualTo("lunch");
+
+		// 한 단계만: 하위 아래, 자기 자신, 가고 싶은 곳 아래, 하위가 있는 일정은 안 됨
+		part("haru", "places", "x", "{\"dayNo\":1,\"name\":\"x\",\"parentRef\":\"food\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "a", "{\"dayNo\":2,\"name\":\"호텔\",\"parentRef\":\"a\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "w", "{\"name\":\"후보\"}").andExpect(status().isOk());
+		part("haru", "places", "x", "{\"dayNo\":1,\"name\":\"x\",\"parentRef\":\"w\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "lunch", "{\"dayNo\":1,\"name\":\"점심 식사\",\"parentRef\":\"a\"}").andExpect(status().isBadRequest());
+		part("haru", "places", "x", "{\"dayNo\":1,\"name\":\"x\",\"parentRef\":\"nope\"}").andExpect(status().isBadRequest());
+
+		// 상위를 다른 날로 옮기면 하위도 (대화상자 저장 · 끌어 옮기기에서 하위를 빠뜨려도)
+		part("haru", "places", "lunch", "{\"dayNo\":2,\"name\":\"점심 식사\",\"version\":1}").andExpect(status().isOk());
+		assertThat(find(trip("haru").get("places"), "food").get("dayNo").asInt()).isEqualTo(2);
+		as("kim", put(base + "/places/order"), "[[],[],[\"lunch\"],[\"a\"]]").andExpect(status().isOk());
+		assertThat(find(trip("haru").get("places"), "food").get("dayNo").asInt()).isEqualTo(3);
+
+		// 상위가 가고 싶은 곳으로 가거나 지워지면 하위는 그날의 일반 일정
+		part("haru", "places", "lunch", "{\"name\":\"점심 식사\"}").andExpect(status().isOk());
+		food = find(trip("haru").get("places"), "food");
+		assertThat(food.get("dayNo").asInt()).isEqualTo(3);
+		assertThat(food.get("parentRef").asString()).isEmpty();
+		part("haru", "places", "b", "{\"dayNo\":1,\"name\":\"b\"}").andExpect(status().isOk());
+		part("haru", "places", "c", "{\"dayNo\":1,\"name\":\"c\",\"parentRef\":\"b\"}").andExpect(status().isOk());
+		as("haru", delete(base + "/places/b"), null).andExpect(status().isOk());
+		assertThat(find(trip("haru").get("places"), "c").get("parentRef").asString()).isEmpty();
 	}
 
 	@Test

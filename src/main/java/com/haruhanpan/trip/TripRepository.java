@@ -187,6 +187,35 @@ public class TripRepository {
 					.update();
 			}
 		}
+		// 하위 일정은 상위와 같은 날 (화면은 상위와 하위를 함께 옮기지만, 빠뜨려도 여기서 맞춘다)
+		jdbc.sql("""
+				UPDATE trip_places c SET day_no = (SELECT p.day_no FROM trip_places p WHERE p.id = c.parent_ref AND p.trip_id = c.trip_id)
+				 WHERE c.trip_id = :tid AND c.space_id = :sid AND c.parent_ref IS NOT NULL
+				""").param("tid", tripId).param("sid", spaceId).update();
+	}
+
+	record PlaceLink(Integer dayNo, String parentRef) {
+	}
+
+	public Optional<PlaceLink> placeLink(String spaceId, String tripId, String id) {
+		return jdbc.sql("SELECT day_no, parent_ref FROM trip_places WHERE id = :id AND trip_id = :tid AND space_id = :sid")
+			.param("id", id).param("tid", tripId).param("sid", spaceId)
+			.query((rs, n) -> new PlaceLink(rs.getObject("day_no") == null ? null : rs.getInt("day_no"), nvl(rs.getString("parent_ref"))))
+			.optional();
+	}
+
+	public boolean hasChildren(String spaceId, String tripId, String id) {
+		return jdbc.sql("SELECT COUNT(*) FROM trip_places WHERE parent_ref = :id AND trip_id = :tid AND space_id = :sid")
+			.param("id", id).param("tid", tripId).param("sid", spaceId).query(Long.class).single() > 0;
+	}
+
+	/** 일정의 일차가 바뀌면 하위 일정도 그 날로. 가고 싶은 곳(dayNo null)이 되면 하위는 그날의 일반 일정으로 */
+	public void syncChildren(String spaceId, String tripId, String id, Integer dayNo, String userId, String now) {
+		String set = dayNo == null ? "parent_ref = NULL" : "day_no = :day";
+		jdbc.sql("UPDATE trip_places SET " + set + ", updated_by = :uid, updated_at = :now, version = version + 1"
+				+ " WHERE parent_ref = :id AND trip_id = :tid AND space_id = :sid" + (dayNo == null ? "" : " AND day_no <> :day"))
+			.param("id", id).param("tid", tripId).param("sid", spaceId).param("uid", userId).param("now", now)
+			.params(dayNo == null ? Map.of() : Map.of("day", dayNo)).update();
 	}
 
 	public boolean partExists(TripPart part, String spaceId, String tripId, String id) {
@@ -216,6 +245,11 @@ public class TripRepository {
 		};
 		if (sql != null) {
 			jdbc.sql(sql).param("id", id).param("tid", tripId).param("sid", spaceId).update();
+		}
+		if (deleted == TripPart.PLACES) {
+			// 지운 일정의 하위 일정은 그날의 일반 일정으로
+			jdbc.sql("UPDATE trip_places SET parent_ref = NULL WHERE parent_ref = :id AND trip_id = :tid AND space_id = :sid")
+				.param("id", id).param("tid", tripId).param("sid", spaceId).update();
 		}
 	}
 

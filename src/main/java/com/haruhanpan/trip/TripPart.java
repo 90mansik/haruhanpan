@@ -23,7 +23,8 @@ enum TripPart {
 	PLACES("places", "trip_places", "day_no, sort_no, id",
 			num("dayNo", "day_no"), dec("sort", "sort_no"), text("time", "start_time"), text("name"), text("category"),
 			text("memo"), text("address"), text("placeId", "place_id"), dec("lat"), dec("lng"),
-			text("moveMode", "move_mode"), num("moveMinutes", "move_minutes"), text("moveMemo", "move_memo")),
+			text("moveMode", "move_mode"), num("moveMinutes", "move_minutes"), text("moveMemo", "move_memo"),
+			text("area"), bool("must"), text("parentRef", "parent_ref")),
 
 	TICKETS("tickets", "trip_tickets", "sort_no, created_at, id",
 			list("fileIds", "file_ids"), text("category"), text("title"), text("memo"), num("dayNo", "day_no"),

@@ -17,6 +17,10 @@ const T = {
   data: null,            // GET 응답 {trip, places, tickets, checks, expenses, settlement}
   tab: 'plan',           // plan · tickets · checks · expenses
   day: 1,                // 일정 탭에서 보는 일차
+  wish: false,           // 일정 탭에서 "가고 싶은 곳" 을 보는 중
+  wishArea: '',          // 가고 싶은 곳 도시 칩 ('' = 전체)
+  wishAll: false,        // 일차 화면 아래 후보: 다른 도시도 보기
+  pickOpen: true,        // 일차 화면 아래 후보 펼침
   ticketCat: 'all',
   offline: false,        // 저장본으로 보는 중
   savedAt: null,         // 저장본 시각 (ISO)
@@ -93,6 +97,23 @@ const dayCount = (t = trip()) => daysBetween(t.startDate, t.endDate) + 1;
 const dayDate = n => addDays(trip().startDate, n - 1);
 const dayLabel = n => `${n}일차 ${fmtDate(dayDate(n))}`;
 const placesOf = day => T.data.places.filter(p => p.dayNo === day).sort((a, b) => a.sort - b.sort || a.id.localeCompare(b.id));
+/** 그날 일정을 상위·하위로 [{p, subs}] (하위 일정 = 상위 아래에 넣은 장소, 한 단계. 상위가 그날에 없으면 일반 일정처럼) */
+function dayTree(day) {
+  const list = placesOf(day);
+  const ids = new Set(list.map(p => p.id));
+  return list.filter(p => !p.parentRef || !ids.has(p.parentRef)).map(p => ({ p, subs: list.filter(c => c.parentRef === p.id) }));
+}
+const flatDay = day => dayTree(day).flatMap(g => [g.p, ...g.subs]);
+/** 가고 싶은 곳: 일차가 없는 장소 (날을 아직 안 정한 후보). 꼭 가기 먼저, 도시·이름 순 */
+const wishes = () => T.data.places.filter(p => p.dayNo == null)
+  .sort((a, b) => b.must - a.must || (a.area || '').localeCompare(b.area || '') || a.name.localeCompare(b.name));
+const areas = (list = T.data.places) => [...new Set(list.map(p => p.area).filter(Boolean))].sort();
+/** 그날 도시: 그날 숙소에 적힌 도시, 없으면 그날 장소 중 마지막으로 도시가 적힌 것 */
+function dayArea(day) {
+  const list = placesOf(day).filter(p => p.area);
+  const stay = list.filter(p => p.category === 'stay').pop();
+  return (stay || list[list.length - 1] || {}).area || '';
+}
 const placeName = id => (T.data.places.find(p => p.id === id) || {}).name || '';
 const ticketsOfPlace = id => T.data.tickets.filter(k => k.placeRef === id);
 const fileUrl = id => `/files/${encodeURIComponent(id)}`;
@@ -286,6 +307,8 @@ function open(sid, tid, push = true) {
   T.savedAt = null;
   T.fileCount = null;
   T.tab = 'plan';
+  T.wish = false;
+  T.wishArea = '';
   T.ticketCat = 'all';
   const url = tid ? `/trip?space=${encodeURIComponent(sid)}&id=${encodeURIComponent(tid)}` : '/trip';
   if (push) history.pushState(null, '', url);
@@ -437,12 +460,40 @@ async function saveNow() {
 // ───────── 일정 탭 ─────────
 function renderPlan(root) {
   const n = dayCount();
-  const list = placesOf(T.day);
-  const route = routeUrl(list);
-  let html = `<div class="tp-days" role="tablist">${Array.from({ length: n }, (_, i) => i + 1).map(d =>
-    `<button type="button" class="chip ${d === T.day ? 'on' : ''}" data-day="${d}" style="--dc: var(--s${(d - 1) % 8 + 1})">
-      <span class="tp-dot"></span>${dayLabel(d)} <span class="n">${placesOf(d).length || ''}</span></button>`).join('')}</div>
-  <section class="panel tp-plan">
+  const wish = wishes();
+  let html = `<div class="tp-days" role="tablist">
+    <button type="button" class="chip tp-wish-chip ${T.wish ? 'on' : ''}" data-wish title="날을 정하지 않은 후보${canEdit() ? ' · 일정의 장소를 여기 끌어 놓으면 후보로' : ''}">💡 가고 싶은 곳 <span class="n">${wish.length || ''}</span></button>
+    ${Array.from({ length: n }, (_, i) => i + 1).map(d =>
+    `<button type="button" class="chip ${!T.wish && d === T.day ? 'on' : ''}" data-day="${d}" style="--dc: var(--s${(d - 1) % 8 + 1})">
+      <span class="tp-dot"></span>${dayLabel(d)} <span class="n">${placesOf(d).length || ''}</span></button>`).join('')}</div>`;
+  html += T.wish ? wishPanel(wish) : dayPanel(wish);
+  root.innerHTML = html;
+  T.focus = null;
+
+  on(root, 'click', '[data-wish]', () => { T.wish = true; render(); });
+  on(root, 'click', '[data-day]', el => { T.wish = false; T.day = Number(el.dataset.day); render(); });
+  on(root, 'click', '[data-area]', el => { T.wishArea = el.dataset.area; render(); });
+  on(root, 'click', '[data-act=wish-all]', () => { T.wishAll = !T.wishAll; render(); });
+  on(root, 'click', '[data-act=add-place]', () => placeDialog(null));
+  on(root, 'click', '[data-ticket]', (el, e) => { e.stopPropagation(); openViewer(el.dataset.ticket); });
+  on(root, 'click', '[data-pick]', el => scheduleDialog(placeById(el.dataset.pick)));
+  on(root, 'click', '.tp-place, .tp-wish-row', (el, e) => {
+    if (e.target.closest('a, button, select')) return;
+    if (canEdit()) placeDialog(placeById(el.dataset.id));
+  });
+  const pick = $('.tp-pick', root);
+  if (pick) pick.addEventListener('toggle', () => { T.pickOpen = pick.open; });
+  if (canEdit()) bindDrag(root);
+}
+
+const placeById = id => T.data.places.find(p => p.id === id);
+const must = p => p.must ? '<span class="tp-must" title="꼭 가기">⭐</span>' : '';
+
+/** 일차 화면: 그날 장소 + 아래에 가고 싶은 곳(그날 도시 먼저) */
+function dayPanel(wish) {
+  const tree = dayTree(T.day);
+  const route = routeUrl(flatDay(T.day));
+  let html = `<section class="panel tp-plan">
     <div class="panel-head">
       <h2>${dayLabel(T.day)}</h2>
       <span class="grow"></span>
@@ -450,14 +501,15 @@ function renderPlan(root) {
       ${canEdit() ? '<button type="button" class="small" data-act="add-place">＋ 장소</button>' : ''}
     </div>
     <div class="tp-places" data-day-list="${T.day}">`;
-  if (!list.length) html += `<div class="empty">이 날 일정이 없어요.${canEdit() ? ' ＋ 장소로 추가하세요.' : ''}</div>`;
-  list.forEach((p, i) => {
+  if (!tree.length) html += `<div class="empty">이 날 일정이 없어요.${canEdit() ? ' ＋ 장소로 추가하세요.' : ''}</div>`;
+  const card = (p, i, sub) => {
     const tickets = ticketsOfPlace(p.id);
-    html += `<div class="tp-place ${T.focus === p.id ? 'focus' : ''}" data-id="${esc(p.id)}" ${canEdit() ? 'draggable="true"' : ''}>
-      ${canEdit() ? '<span class="tp-grip" title="끌어서 순서 바꾸기 · 다른 일차 칩에 놓으면 그 날로" aria-hidden="true">⠿</span>' : ''}
-      <span class="tp-num" style="--c: ${PLACE_COLOR[p.category] || PLACE_COLOR.etc}">${i + 1}</span>
+    return `<div class="tp-place ${sub ? 'tp-sub' : ''} ${T.focus === p.id ? 'focus' : ''}" data-id="${esc(p.id)}" ${canEdit() && !sub ? 'draggable="true"' : ''}>
+      ${sub ? '<span class="tp-sub-mark" aria-hidden="true">↳</span>'
+        : `${canEdit() ? '<span class="tp-grip" title="끌어서 순서 바꾸기 · 다른 일차 칩에 놓으면 그 날로 (하위 일정도 함께)" aria-hidden="true">⠿</span>' : ''}
+      <span class="tp-num" style="--c: ${PLACE_COLOR[p.category] || PLACE_COLOR.etc}">${i + 1}</span>`}
       <div class="tp-body">
-        <div class="tp-name">${p.time ? `<span class="tp-time">${esc(p.time)}</span>` : ''}<b>${esc(p.name)}</b>
+        <div class="tp-name">${p.time ? `<span class="tp-time">${esc(p.time)}</span>` : ''}${must(p)}<b>${esc(p.name)}</b>
           <span class="tp-cat" style="--c: ${PLACE_COLOR[p.category] || PLACE_COLOR.etc}">${PLACE_CAT[p.category] || '기타'}</span></div>
         ${p.address ? `<div class="muted small">${esc(p.address)}</div>` : ''}
         ${p.memo ? `<div class="small tp-memo">${esc(p.memo)}</div>` : ''}
@@ -468,23 +520,157 @@ function renderPlan(root) {
         </div>
       </div>
     </div>`;
-    if (i < list.length - 1 && (p.moveMode || p.moveMinutes || p.moveMemo)) {
+  };
+  tree.forEach(({ p, subs }, i) => {
+    html += card(p, i, false) + subs.map(c => card(c, 0, true)).join('');
+    if (i < tree.length - 1 && (p.moveMode || p.moveMinutes || p.moveMemo)) {
       html += `<div class="tp-move small muted">${MOVE[p.moveMode] || '➜'}${p.moveMinutes ? ` ${p.moveMinutes}분` : ''}${p.moveMemo ? ` · ${esc(p.moveMemo)}` : ''}</div>`;
     }
   });
-  html += `</div>${canEdit() && list.length > 1 ? '<div class="muted small tp-hint">⠿ 를 끌어 순서를 바꾸고, 위의 일차 칩에 놓으면 그 날로 옮겨요. 휴대폰은 장소를 눌러 일차·순서를 바꿔요.</div>' : ''}
-  </section>`;
-  root.innerHTML = html;
-  T.focus = null;
+  html += `</div>${canEdit() && tree.length > 1 ? '<div class="muted small tp-hint">⠿ 를 끌어 순서를 바꾸고, 위의 일차 칩에 놓으면 그 날로 옮겨요. 휴대폰은 장소를 눌러 일차·순서를 바꿔요.</div>' : ''}`;
+  if (wish.length) {
+    // 그날 도시의 후보를 먼저. 그 도시 후보가 없으면 전부
+    const area = dayArea(T.day);
+    const near = area ? wish.filter(p => p.area === area) : [];
+    const shown = T.wishAll || !near.length ? wish : near;
+    html += `<details class="tp-pick" ${T.pickOpen ? 'open' : ''}>
+      <summary>💡 가고 싶은 곳 · ${near.length && !T.wishAll ? `${esc(area)} ${near.length}곳` : `${wish.length}곳`}</summary>
+      <div class="tp-wish-list">${shown.map(p => wishRow(p, 'pick')).join('')}</div>
+      ${near.length && near.length < wish.length ? `<button type="button" class="ghost small" data-act="wish-all">${T.wishAll ? `${esc(area)}만 보기` : `다른 도시도 보기 (${wish.length - near.length})`}</button>` : ''}
+    </details>`;
+  }
+  return html + '</section>';
+}
 
-  on(root, 'click', '[data-day]', el => { T.day = Number(el.dataset.day); render(); });
-  on(root, 'click', '[data-act=add-place]', () => placeDialog(null));
-  on(root, 'click', '[data-ticket]', (el, e) => { e.stopPropagation(); openViewer(el.dataset.ticket); });
-  on(root, 'click', '.tp-place', (el, e) => {
-    if (e.target.closest('a, button')) return;
-    if (canEdit()) placeDialog(T.data.places.find(p => p.id === el.dataset.id));
+/** "💡 가고 싶은 곳" 화면: 후보 목록 + 도시 칩 + 일차 고르기 */
+function wishPanel(wish) {
+  const list = areas(wish);
+  if (T.wishArea && !list.includes(T.wishArea)) T.wishArea = '';
+  const shown = T.wishArea ? wish.filter(p => p.area === T.wishArea) : wish;
+  return `<section class="panel tp-plan">
+    <div class="panel-head">
+      <h2>💡 가고 싶은 곳</h2>
+      <span class="grow"></span>
+      ${canEdit() ? '<button type="button" class="small" data-act="add-place">＋ 가고 싶은 곳</button>' : ''}
+    </div>
+    ${list.length > 1 ? `<div class="tp-areas">${[['', '전체', wish.length], ...list.map(a => [a, a, wish.filter(p => p.area === a).length])].map(([v, label, c]) =>
+      `<button type="button" class="chip ${T.wishArea === v ? 'on' : ''}" data-area="${esc(v)}">${esc(label)} <span class="n">${c}</span></button>`).join('')}</div>` : ''}
+    <div class="tp-wish-list">${shown.length ? shown.map(p => wishRow(p, 'list')).join('')
+      : `<div class="empty">아직 없어요.${canEdit() ? ' 가 보고 싶은 곳을 ＋ 로 모아 두고, 그날 골라 일정에 넣어요.' : ''}</div>`}</div>
+    <div class="muted small tp-hint">날을 정하지 않은 후보예요. "＋ 일정 추가" 로 일차·시간을 정해 넣거나, 이미 있는 일정의 하위로 넣어요 (예: 점심 식사 아래 식당).${canEdit() ? ' 일정의 장소를 💡 칩에 끌어 놓으면 다시 후보로 돌아와요.' : ''}</div>
+  </section>`;
+}
+
+/** 후보 한 줄. pick: 일차 화면 아래, list: 가고 싶은 곳 화면 (도시도 보임). "＋ 일정 추가" → scheduleDialog */
+function wishRow(p, mode) {
+  const c = PLACE_COLOR[p.category] || PLACE_COLOR.etc;
+  const act = canEdit() ? `<button type="button" class="small" data-pick="${esc(p.id)}">＋ 일정 추가</button>` : '';
+  return `<div class="tp-wish-row" data-id="${esc(p.id)}">
+    <div class="tp-body">
+      <div class="tp-name">${must(p)}<b>${esc(p.name)}</b>
+        <span class="tp-cat" style="--c: ${c}">${PLACE_CAT[p.category] || '기타'}</span>
+        ${p.area && (mode === 'list' || T.wishAll) ? `<span class="muted small">${esc(p.area)}</span>` : ''}</div>
+      ${p.memo ? `<div class="small muted tp-memo">${esc(p.memo)}</div>` : ''}
+      <div class="tp-links small">
+        <a href="${esc(mapUrl(p))}" target="_blank" rel="noopener">구글맵</a>
+        <a href="${esc(dirUrl(p))}" target="_blank" rel="noopener">길찾기</a>
+      </div>
+    </div>
+    ${act}
+  </div>`;
+}
+
+/**
+ * 새로 넣는 자리(sort). 하위면 형제 사이, 아니면 그날 상위 일정 사이에서:
+ * 시간이 있으면 그보다 늦은 첫 일정 앞, 없으면 끝 (마지막이 숙소면 숙소 앞, 넣는 것이 숙소면 맨 끝)
+ */
+function sortFor(day, time, category, parentRef, selfId) {
+  const list = (parentRef ? placesOf(day).filter(c => c.parentRef === parentRef) : dayTree(day).map(g => g.p)).filter(x => x.id !== selfId);
+  const at = time ? list.findIndex(x => x.time && x.time > time) : -1;
+  if (at >= 0) return at > 0 ? (list[at - 1].sort + list[at].sort) / 2 : list[at].sort - 1;
+  const last = list[list.length - 1];
+  if (!parentRef && last && last.category === 'stay' && category !== 'stay') {
+    return list.length > 1 ? (list[list.length - 2].sort + last.sort) / 2 : last.sort - 1;
+  }
+  return Math.max(0, ...list.map(x => x.sort)) + 1;
+}
+
+const placeBody = (p, over = {}) => ({
+  dayNo: p.dayNo, sort: p.sort, time: p.time, name: p.name, category: p.category, address: p.address, memo: p.memo,
+  moveMode: p.moveMode, moveMinutes: p.moveMinutes, moveMemo: p.moveMemo, placeId: p.placeId || '', lat: p.lat ?? null, lng: p.lng ?? null,
+  area: p.area || '', must: !!p.must, parentRef: p.parentRef || '', version: p.version, ...over,
+});
+/** 장소를 day 끝으로 (day 가 null 이면 다시 가고 싶은 곳으로, 하위 일정이었으면 하위에서 빠짐) */
+function schedulePlace(p, day) {
+  if (!p) return;
+  return send('PUT', `${api()}/places/${encodeURIComponent(p.id)}`,
+    placeBody(p, { dayNo: day, parentRef: '', sort: day ? sortFor(day, p.time, p.category, '', p.id) : 0 })).catch(() => {});
+}
+
+/** 상위 일정 고르기 (하위로 넣을 수 있는 그날 일정) */
+const parentOptions = (day, selfId, v) => (day ? dayTree(day).map(g => g.p).filter(x => x.id !== selfId) : [])
+  .map(x => `<option value="${esc(x.id)}" ${x.id === v ? 'selected' : ''}>${x.time ? esc(x.time) + ' ' : ''}${esc(x.name)}</option>`).join('');
+
+/** 가고 싶은 곳 → 일정: 일차·시간을 정하고 "일정에 추가" 또는 그날 일정의 "하위로 추가" */
+function scheduleDialog(p) {
+  if (!p) return;
+  const dlg = $('#dlg');
+  const day0 = !T.wish ? T.day
+    : (Array.from({ length: dayCount() }, (_, i) => i + 1).find(d => p.area && dayArea(d) === p.area) || 1);
+  // 하위로 넣을 때 기본 상위: 같은 분류의 일정, 그중 주소 없는 것 먼저 (식당이면 "점심 식사" 같은 자리 잡아 둔 일정)
+  const guess = day => {
+    const same = dayTree(day).map(g => g.p).filter(x => x.category === p.category && x.id !== p.id);
+    return (same.find(x => !x.address && !located(x)) || same[0] || {}).id;
+  };
+  dlg.innerHTML = `<form method="dialog" autocomplete="off">
+    <h3>일정 추가 · ${esc(p.name)}</h3>
+    <div class="fields">
+      <label class="field"><span>일차</span><select name="dayNo">${dayOptions(day0)}</select></label>
+      <label class="field"><span>시간</span><input type="time" name="time" value="${esc(p.time)}"></label>
+      <div class="field full"><span>넣을 곳</span>
+        <div class="seg tp-where" role="radiogroup">
+          <label><input type="radio" name="where" value="top" checked><span>일정에 추가</span></label>
+          <label><input type="radio" name="where" value="sub"><span>하위로 추가</span></label>
+        </div>
+      </div>
+      <label class="field full tp-parent hidden"><span>어느 일정 아래에</span><select name="parentRef"></select></label>
+    </div>
+    <div class="muted small">시간을 넣으면 그날 일정에서 시간 순서 자리에 들어가요.</div>
+    <div class="dlg-acts">
+      <span class="grow"></span>
+      <button type="button" class="ghost" data-act="cancel">취소</button>
+      <button type="submit">추가</button>
+    </div>
+  </form>`;
+  const form = $('form', dlg);
+  const f = form.elements;
+  const sync = () => {
+    const day = Number(f.dayNo.value);
+    const opts = parentOptions(day, p.id, f.parentRef.value || guess(day));
+    f.parentRef.innerHTML = opts;
+    const sub = form.querySelector('input[value=sub]');
+    sub.disabled = !opts;
+    sub.parentElement.title = opts ? '' : '이 날 일정이 아직 없어요';
+    if (!opts && f.where.value === 'sub') f.where.value = 'top';
+    $('.tp-parent', form).classList.toggle('hidden', f.where.value !== 'sub');
+  };
+  f.dayNo.addEventListener('change', () => { f.parentRef.value = ''; sync(); });
+  form.addEventListener('change', e => { if (e.target.name === 'where') sync(); });
+  sync();
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const day = Number(f.dayNo.value);
+    const parentRef = f.where.value === 'sub' ? f.parentRef.value : '';
+    const time = f.time.value;
+    dlg.close();
+    T.day = day;
+    T.wish = false;
+    T.focus = p.id;
+    await send('PUT', `${api()}/places/${encodeURIComponent(p.id)}`,
+      placeBody(p, { dayNo: day, time, parentRef, sort: sortFor(day, time, p.category, parentRef, p.id) })).catch(() => {});
   });
-  if (canEdit()) bindDrag(root);
+  on(form, 'click', '[data-act=cancel]', () => dlg.close());
+  dlg.showModal();
 }
 
 /** 장소 끌어 옮기기: 같은 날 안에서 순서, 일차 칩에 놓으면 그 날 맨 끝으로 */
@@ -502,11 +688,11 @@ function bindDrag(root) {
   root.addEventListener('dragend', e => { const el = e.target.closest('.tp-place'); if (el) el.classList.remove('dragging'); clear(); dragId = null; });
   root.addEventListener('dragover', e => {
     if (!dragId) return;
-    const target = e.target.closest('.tp-place, [data-day]');
+    const target = e.target.closest('.tp-place, [data-day], [data-wish]');
     if (!target) return;
     e.preventDefault();
     clear();
-    if (target.dataset.day) target.classList.add('drop-day');
+    if (target.dataset.day || 'wish' in target.dataset) target.classList.add('drop-day');
     else if (target.dataset.id !== dragId) {
       const r = target.getBoundingClientRect();
       target.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after');
@@ -514,22 +700,27 @@ function bindDrag(root) {
   });
   root.addEventListener('drop', e => {
     if (!dragId) return;
-    const target = e.target.closest('.tp-place, [data-day]');
+    const target = e.target.closest('.tp-place, [data-day], [data-wish]');
     if (!target) return;
     e.preventDefault();
     const before = target.classList.contains('drop-before');
     clear();
-    if (target.dataset.day) movePlace(dragId, Number(target.dataset.day), null);
+    if ('wish' in target.dataset) schedulePlace(placeById(dragId), null);
+    else if (target.dataset.day) movePlace(dragId, Number(target.dataset.day), null);
     else if (target.dataset.id !== dragId) movePlace(dragId, T.day, target.dataset.id, before);
   });
 }
 
-/** 장소를 day 의 targetId 앞/뒤로 (targetId 가 없으면 맨 끝). 화면을 먼저 바꾸고 서버에 순서를 보낸다 */
+/** 일정(상위)을 day 의 targetId 앞/뒤로 (targetId 가 없으면 맨 끝). 하위 일정은 상위를 따라간다. 화면을 먼저 바꾸고 서버에 순서를 보낸다 */
 async function movePlace(id, day, targetId, before = false) {
-  const days = Array.from({ length: dayCount() }, (_, i) => placesOf(i + 1).map(p => p.id).filter(x => x !== id));
-  const list = days[day - 1];
+  const tops = Array.from({ length: dayCount() }, (_, i) => dayTree(i + 1).map(g => g.p.id).filter(x => x !== id));
+  const list = tops[day - 1];
+  const target = placeById(targetId);
+  if (target && target.parentRef && list.includes(target.parentRef)) targetId = target.parentRef; // 하위 위에 놓으면 그 상위 기준
   const at = targetId ? list.indexOf(targetId) + (before ? 0 : 1) : list.length;
   list.splice(at, 0, id);
+  const subs = pid => T.data.places.filter(c => c.parentRef === pid && c.dayNo != null).sort((a, b) => a.sort - b.sort).map(c => c.id);
+  const days = tops.map(ids => ids.flatMap(pid => [pid, ...subs(pid)]));
   days.forEach((ids, i) => ids.forEach((pid, j) => { const p = T.data.places.find(x => x.id === pid); p.dayNo = i + 1; p.sort = j + 1; }));
   render();
   try {
@@ -548,18 +739,25 @@ const options = (map, v) => Object.entries(map).map(([k, label]) => `<option val
 
 function placeDialog(p) {
   const isNew = !p;
-  p = p || { id: 'p' + uid(), dayNo: T.day, category: 'sight', time: '', name: '', address: '', memo: '', moveMode: '', moveMinutes: null, moveMemo: '' };
+  p = p || { id: 'p' + uid(), dayNo: T.wish ? null : T.day, category: 'sight', time: '', name: '', address: '', memo: '', moveMode: '', moveMinutes: null, moveMemo: '',
+    area: T.wish ? T.wishArea : dayArea(T.day), must: false };
   const dlg = $('#dlg');
-  const list = placesOf(p.dayNo);
+  const hasSubs = T.data.places.some(c => c.parentRef === p.id);
+  // ▲▼ 는 상위 일정끼리만 (하위는 상위 대화상자에서 따로 정하지 않음)
+  const list = p.dayNo && !p.parentRef ? dayTree(p.dayNo).map(g => g.p) : [];
   const idx = list.findIndex(x => x.id === p.id);
   dlg.innerHTML = `<form method="dialog" autocomplete="off">
-    <h3>${isNew ? '장소 추가' : '장소'}</h3>
+    <h3>${isNew ? (p.dayNo ? '장소 추가' : '가고 싶은 곳 추가') : '장소'}</h3>
     <div class="fields">
       <label class="field full"><span>이름 *</span><input type="text" name="name" maxlength="200" required value="${esc(p.name)}" placeholder="예: 센소지, 이치란 라멘 시부야점"></label>
-      <label class="field"><span>일차</span><select name="dayNo">${dayOptions(p.dayNo)}</select></label>
+      <label class="field"><span>일차</span><select name="dayNo">${dayOptions(p.dayNo, '💡 가고 싶은 곳 (날 미정)')}</select></label>
       <label class="field"><span>시간</span><input type="time" name="time" value="${esc(p.time)}"></label>
+      ${hasSubs ? '' : `<label class="field full tp-parent"><span>상위 일정 (이 일정 아래에 넣기)</span><select name="parentRef"></select></label>`}
       <label class="field"><span>분류</span><select name="category">${options(PLACE_CAT, p.category)}</select></label>
       <label class="field"><span>주소 (구글맵 검색에 씀)</span><input type="text" name="address" maxlength="300" value="${esc(p.address)}"></label>
+      <label class="field"><span>도시</span><input type="text" name="area" maxlength="50" list="tp-area-list" value="${esc(p.area || '')}" placeholder="예: 마드리드">
+        <datalist id="tp-area-list">${areas().map(a => `<option value="${esc(a)}">`).join('')}</datalist></label>
+      <label class="field check"><input type="checkbox" name="must" ${p.must ? 'checked' : ''}><span>⭐ 꼭 가기</span></label>
       <label class="field full"><span>메모</span><textarea name="memo" rows="2" maxlength="1000">${esc(p.memo)}</textarea></label>
       <label class="field"><span>다음 장소까지</span><select name="moveMode"><option value="">-</option>${options(MOVE, p.moveMode)}</select></label>
       <label class="field"><span>걸리는 시간(분)</span><input type="number" name="moveMinutes" min="0" max="1440" inputmode="numeric" value="${p.moveMinutes ?? ''}"></label>
@@ -575,26 +773,36 @@ function placeDialog(p) {
     </div>
   </form>`;
   const form = $('form', dlg);
+  const syncParent = () => {
+    const sel = form.elements.parentRef;
+    if (!sel) return;
+    const day = Number(form.elements.dayNo.value);
+    sel.innerHTML = '<option value="">(없음 · 그냥 일정)</option>' + parentOptions(day, p.id, sel.value || p.parentRef);
+    $('.tp-parent', form).classList.toggle('hidden', !day || sel.options.length < 2);
+  };
+  form.elements.dayNo.addEventListener('change', syncParent);
+  syncParent();
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const f = form.elements;
-    const day = Number(f.dayNo.value);
-    const moved = isNew || day !== p.dayNo;
-    const body = {
-      dayNo: day, sort: moved ? Math.max(0, ...placesOf(day).map(x => x.sort)) + 1 : p.sort,
+    const day = f.dayNo.value ? Number(f.dayNo.value) : null;  // 비우면 가고 싶은 곳
+    const parentRef = day && f.parentRef ? f.parentRef.value : '';
+    const moved = isNew || day !== p.dayNo || parentRef !== (p.parentRef || '');
+    const body = placeBody(p, {
+      dayNo: day, parentRef, sort: !moved ? p.sort : day ? sortFor(day, f.time.value, f.category.value, parentRef, p.id) : 0,
       time: f.time.value, name: f.name.value.trim(), category: f.category.value, address: f.address.value.trim(), memo: f.memo.value.trim(),
       moveMode: f.moveMode.value, moveMinutes: f.moveMinutes.value === '' ? null : Number(f.moveMinutes.value), moveMemo: f.moveMemo.value.trim(),
-      placeId: p.placeId || '', lat: p.lat ?? null, lng: p.lng ?? null, version: p.version,
-    };
+      area: f.area.value.trim(), must: f.must.checked,
+    });
     if (!body.name) { f.name.focus(); return; }
     dlg.close();
-    T.day = day;
+    if (day) { T.day = day; T.wish = false; } else T.wish = true;
     await send('PUT', `${api()}/places/${encodeURIComponent(p.id)}`, body).catch(() => {});
   });
   on(form, 'click', '[data-act]', async el => {
     const act = el.dataset.act;
     if (act === 'cancel') dlg.close();
-    if (act === 'del' && confirm(`"${p.name}" 을(를) 일정에서 지울까요?`)) {
+    if (act === 'del' && confirm(`"${p.name}" 을(를) ${p.dayNo ? '일정' : '가고 싶은 곳'}에서 지울까요?`)) {
       dlg.close();
       await send('DELETE', `${api()}/places/${encodeURIComponent(p.id)}`).catch(() => {});
     }
@@ -707,7 +915,8 @@ async function uploadTicket(files) {
 function ticketDialog(k) {
   const dlg = $('#dlg');
   const placeOpts = '<option value="">(연결 안 함)</option>' + Array.from({ length: dayCount() }, (_, i) => i + 1).flatMap(d =>
-    placesOf(d).map(p => `<option value="${esc(p.id)}" ${p.id === k.placeRef ? 'selected' : ''}>${d}일차 · ${esc(p.name)}</option>`)).join('');
+    placesOf(d).map(p => `<option value="${esc(p.id)}" ${p.id === k.placeRef ? 'selected' : ''}>${d}일차 · ${esc(p.name)}</option>`)).join('')
+    + wishes().map(p => `<option value="${esc(p.id)}" ${p.id === k.placeRef ? 'selected' : ''}>💡 ${esc(p.name)}</option>`).join('');
   const files = [...k.fileIds];
   const drawFiles = () => {
     $('.tp-files', dlg).innerHTML = files.map((id, i) => `<span class="tp-file">
@@ -814,7 +1023,7 @@ function drawViewer() {
     if (v === 'prev' && V.i > 0) { V.i--; drawViewer(); }
     if (v === 'next' && V.i < V.pages.length - 1) { V.i++; drawViewer(); }
     if (v === 'bright') { V.bright = !V.bright; V.bright ? requestLock() : releaseLock(); drawViewer(); }
-    if (v === 'plan') { dlg.close(); const pl = T.data.places.find(x => x.id === k.placeRef); T.tab = 'plan'; T.day = pl.dayNo; T.focus = pl.id; render(); }
+    if (v === 'plan') { dlg.close(); const pl = placeById(k.placeRef); T.tab = 'plan'; T.wish = pl.dayNo == null; if (pl.dayNo) T.day = pl.dayNo; T.focus = pl.id; render(); }
     if (v === 'edit') { dlg.close(); ticketDialog(k); }
   };
   dlg.onkeydown = e => {

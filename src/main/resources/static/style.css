@@ -1072,3 +1072,37 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
   .tp-thumb { height: 110px; }
   .tp-v-nav { display: none; }
 }
+
+/* 하루여행 · 가고 싶은 곳 (일차 없는 후보) */
+.tp-days .tp-wish-chip { border-style: dashed; }
+.tp-days .tp-wish-chip.on { border-style: solid; }
+.tp-must { font-size: 13px; }
+.tp-areas { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.tp-wish-list { display: flex; flex-direction: column; gap: 8px; }
+.tp-wish-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border: 1px dashed var(--line-strong); border-radius: var(--r-e); background: var(--surface); cursor: pointer;
+}
+.tp-wish-row:hover { border-style: solid; }
+.tp-wish-row .tp-body { flex: 1; min-width: 0; }
+.tp-wish-row > button, .tp-sched { flex: none; }
+.tp-sched { width: auto; max-width: 150px; }
+.tp-pick { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tp-pick summary { cursor: pointer; font-weight: 700; margin-bottom: 10px; }
+.tp-pick > .ghost { margin-top: 8px; }
+@media (max-width: 640px) {
+  .tp-wish-row { flex-wrap: wrap; }
+  .tp-wish-row > button, .tp-sched { width: 100%; max-width: none; }
+}
+/* 하위 일정 (상위 아래 들여 씀) · 일정 추가 대화상자의 "넣을 곳" */
+.tp-place.tp-sub { margin-left: 34px; padding: 8px 10px; border-style: dashed; }
+.tp-sub-mark { color: var(--muted); font-weight: 700; width: 18px; text-align: center; flex: none; }
+.tp-where { align-self: flex-start; }
+.tp-where label { display: flex; cursor: pointer; }
+.tp-where label + label { border-left: 1px solid var(--line); }
+.tp-where input { position: absolute; opacity: 0; pointer-events: none; }
+.tp-where span { padding: 6px 14px; font-size: 13px; color: var(--muted); }
+.tp-where input:checked + span { background: var(--accent-soft); color: var(--text); font-weight: 700; }
+.tp-where input:disabled + span { opacity: .45; cursor: not-allowed; }
+.tp-where input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) { .tp-place.tp-sub { margin-left: 20px; } }

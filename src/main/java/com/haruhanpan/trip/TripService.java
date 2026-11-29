@@ -122,12 +122,41 @@ public class TripService {
 		Map<String, Object> trip = requireTrip(spaceId, tripId);
 		int days = days((String) trip.get("startDate"), (String) trip.get("endDate"));
 		Map<String, Object> clean = switch (part) {
-			case PLACES -> toPlace(body, days);
+			case PLACES -> withParent(spaceId, tripId, id, toPlace(body, days), body);
 			case TICKETS -> toTicket(spaceId, tripId, body, days);
 			case CHECKS -> toCheck(spaceId, body);
 			case EXPENSES -> toExpense(me, spaceId, tripId, body, days, (String) trip.get("currency"));
 		};
-		return trips.upsertPart(part, spaceId, tripId, me.id(), id, clean, expectedVersion(body), Instant.now().toString());
+		String now = Instant.now().toString();
+		long version = trips.upsertPart(part, spaceId, tripId, me.id(), id, clean, expectedVersion(body), now);
+		if (part == TripPart.PLACES) {
+			trips.syncChildren(spaceId, tripId, id, (Integer) clean.get("dayNo"), me.id(), now);
+		}
+		return version;
+	}
+
+	/**
+	 * 하위 일정: parentRef 는 같은 여행의 일정(일차 있음, 그 자신은 하위가 아님)이어야 하고, 일차는 상위를 따른다.
+	 * 하위 일정이 있는 일정은 하위가 될 수 없다 (한 단계만). 가고 싶은 곳(일차 없음)은 상위가 없다.
+	 */
+	private Map<String, Object> withParent(String spaceId, String tripId, String id, Map<String, Object> c, Map<String, Object> body) {
+		String parentRef = text(body.get("parentRef"));
+		if (parentRef.isEmpty() || c.get("dayNo") == null) {
+			c.put("parentRef", "");
+			return c;
+		}
+		requireId(parentRef);
+		TripRepository.PlaceLink parent = trips.placeLink(spaceId, tripId, parentRef)
+			.orElseThrow(() -> new IllegalArgumentException("상위 일정이 없습니다"));
+		if (parentRef.equals(id) || parent.dayNo() == null || !parent.parentRef().isEmpty()) {
+			throw new IllegalArgumentException("그 일정 아래에는 넣을 수 없습니다");
+		}
+		if (trips.hasChildren(spaceId, tripId, id)) {
+			throw new IllegalArgumentException("하위 일정이 있는 일정은 하위로 넣을 수 없습니다");
+		}
+		c.put("dayNo", parent.dayNo());
+		c.put("parentRef", parentRef);
+		return c;
 	}
 
 	/** 1건 삭제. 티켓이면 파일도 지우고, 지운 장소·티켓을 가리키던 연결은 끊는다 */
@@ -280,7 +309,7 @@ public class TripService {
 
 	private static Map<String, Object> toPlace(Map<String, Object> body, int days) {
 		Map<String, Object> c = new LinkedHashMap<>();
-		c.put("dayNo", day(body.get("dayNo"), days, true));
+		c.put("dayNo", day(body.get("dayNo"), days, false)); // 없으면 "가고 싶은 곳" (날을 아직 안 정한 후보)
 		c.put("sort", decimal(body.get("sort")));
 		String time = text(body.get("time"));
 		if (!time.isEmpty() && !TIME.matcher(time).matches()) {
@@ -297,6 +326,8 @@ public class TripService {
 		c.put("moveMode", oneOf(body.get("moveMode"), MOVE_MODES, ""));
 		c.put("moveMinutes", integer(body.get("moveMinutes"), "이동 시간(분)", 0, 1440));
 		c.put("moveMemo", optional(body.get("moveMemo"), "이동 메모", 200));
+		c.put("area", optional(body.get("area"), "도시", 50));
+		c.put("must", Boolean.TRUE.equals(body.get("must")));
 		return c;
 	}
 
