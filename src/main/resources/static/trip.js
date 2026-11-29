@@ -97,11 +97,14 @@ const ticketsOfPlace = id => T.data.tickets.filter(k => k.placeRef === id);
 const fileUrl = id => `/files/${encodeURIComponent(id)}`;
 
 // ───────── 구글맵 링크 (키 없음) ─────────
-const placeQuery = p => [p.name, p.address].filter(Boolean).join(' ');
+/** 구글맵 검색어: 좌표 > 주소 > 이름. (이름+주소를 붙이면 구글이 주소로 못 알아듣는 경우가 많다) */
+const placeQuery = p => p.lat != null && p.lng != null ? `${p.lat},${p.lng}` : p.address || p.name;
+const located = p => (p.lat != null && p.lng != null) || !!p.address;
 const mapUrl = p => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery(p))}`;
 const dirUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(placeQuery(p))}`;
-/** 그날 동선: 처음 → (경유지 최대 9개) → 마지막 */
+/** 그날 동선: 처음 → (경유지 최대 9개) → 마지막. 주소(좌표) 있는 장소만 ("자유여행" 같은 항목은 구글이 못 찾아 경로가 깨짐) */
 function routeUrl(list) {
+  list = list.filter(located);
   if (list.length < 2) return '';
   const q = list.map(placeQuery);
   const way = q.slice(1, -1).slice(0, 9);
@@ -414,7 +417,7 @@ function renderPlan(root) {
     <div class="panel-head">
       <h2>${dayLabel(T.day)}</h2>
       <span class="grow"></span>
-      ${route ? `<a class="btn small" href="${esc(route)}" target="_blank" rel="noopener">🗺 이 날 동선 구글맵에서 보기</a>` : ''}
+      ${route ? `<a class="btn small" href="${esc(route)}" target="_blank" rel="noopener" title="주소가 있는 장소만 이어서 보여 줍니다">🗺 이 날 동선 구글맵에서 보기</a>` : ''}
       ${canEdit() ? '<button type="button" class="small" data-act="add-place">＋ 장소</button>' : ''}
     </div>
     <div class="tp-places" data-day-list="${T.day}">`;
