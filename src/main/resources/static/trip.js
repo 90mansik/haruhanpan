@@ -410,6 +410,7 @@ function renderTrip(root) {
       ${canEdit() ? '<button type="button" class="ghost small" data-act="edit">✎<span class="label-text"> 여행 정보</span></button>' : ''}
       <button type="button" class="ghost small" data-act="more" title="더 보기" aria-label="더 보기">⋯</button>
     </div>
+    ${cityChips()}
     <div class="seg tp-tabs" role="tablist">
       ${[['plan', '🗓 일정'], ['tickets', `🎫 티켓 ${T.data.tickets.length || ''}`], ['checks', `✅ 준비물 ${T.data.checks.length ? done + '/' + T.data.checks.length : ''}`],
         ['expenses', '💴 경비']].map(([k, label]) =>
@@ -422,9 +423,39 @@ function renderTrip(root) {
   on(root, 'click', '[data-act=list]', () => open(null, null));
   on(root, 'click', '[data-act=edit]', () => tripDialog(t));
   on(root, 'click', '[data-act=more]', () => moreDialog());
+  on(root, 'click', '[data-city-day]', el => { T.tab = 'plan'; T.wish = false; T.day = Number(el.dataset.cityDay); render(); });
   on(root, 'click', '[data-act=save-offline]', () => saveNow());
   const tab = $('#tab', root);
   ({ plan: renderPlan, tickets: renderTickets, checks: renderChecks, expenses: renderExpenses })[T.tab](tab);
+}
+
+/**
+ * 도시 요약: 숙소에 적힌 도시로 묶은 머무는 기간 [{area, from, to}] (from~to 일차에 잠, 체크아웃은 to+1 일차).
+ * 숙소가 없거나 도시가 비어 있는 밤에서 끊긴다
+ */
+function cityStays() {
+  const out = [];
+  for (let d = 1; d <= dayCount(); d++) {
+    const stay = placesOf(d).filter(p => p.category === 'stay' && p.area).pop();
+    const last = out[out.length - 1];
+    if (stay && last && last.area === stay.area && last.to === d - 1) last.to = d;
+    else if (stay) out.push({ area: stay.area, from: d, to: d });
+  }
+  return out;
+}
+/** "12/6–8", 달이 바뀌면 "12/30–1/2" */
+function mdRange(a, b) {
+  const x = parse(a), y = parse(b);
+  return `${x.getMonth() + 1}/${x.getDate()}–${x.getMonth() === y.getMonth() ? '' : y.getMonth() + 1 + '/'}${y.getDate()}`;
+}
+/** 여행 머리글의 도시 칩 (두 도시 이상일 때). 누르면 그 도시 첫날, 여행 중이면 지금 도시 강조 */
+function cityChips() {
+  const list = cityStays();
+  if (list.length < 2) return '';
+  const now = daysBetween(trip().startDate, today()) + 1;
+  return `<div class="tp-cities">${list.map(c => `<button type="button" class="${now >= c.from && now <= c.to ? 'now' : ''}" data-city-day="${c.from}"
+    style="--dc: var(--s${(c.from - 1) % 8 + 1})" title="${c.from}일차로 · ${c.to - c.from + 1}박"><i></i><b>${esc(c.area)}</b>
+    <span>${mdRange(dayDate(c.from), dayDate(c.to + 1))}</span></button>`).join('')}</div>`;
 }
 
 /** 현지 시각 "13:05" */
