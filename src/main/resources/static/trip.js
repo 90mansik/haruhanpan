@@ -5,7 +5,8 @@
  * 여행 하나는 GET 한 번에 전부 받고(장소·티켓·준비물·경비·정산), 저장·삭제 후에는 다시 받는다.
  * 1차는 지도 없이 "구글맵에서 보기/길찾기" 링크만 (API 키 불필요). 지도 넣기는 2차 (TRIP.md 6절).
  *
- * 오프라인 보기: 여행을 열 때마다 응답을 Cache Storage('haru-trip-data')에, 티켓 파일을 'haru-trip-files' 에 저장한다.
+ * 오프라인 보기: "📥 오프라인 저장" 을 누른 여행만 응답을 Cache Storage('haru-trip-data')에, 티켓 파일을 'haru-trip-files' 에 저장한다.
+ *   저장해 둔 여행은 열 때마다 최신으로 덮어쓰고, 지워진 티켓 파일은 기기에서도 지운다 (안 누른 여행은 저장하지 않음 — 폰에 쌓이지 않게).
  * 서버에 닿지 않으면 저장본으로 그리고 고치기 버튼은 숨긴다. 화면 파일(/trip, trip.js …)은 sw.js 가 네트워크 우선으로 저장한다.
  */
 
@@ -196,15 +197,18 @@ async function getJson(key) {
 }
 const allFileIds = d => [...new Set(d.tickets.flatMap(k => k.fileIds))];
 
-/** 여행 응답과 티켓 파일을 저장해 둔다. @return 저장된 티켓 파일 수 */
+/** 여행 응답과 티켓 파일을 저장해 둔다 (덮어쓰기). 지난 저장본에만 있던 티켓 파일은 지운다. @return 저장된 티켓 파일 수 */
 async function saveOffline(d) {
+  const prev = await getJson(cacheKey(T.sid, T.tid));
   await putJson(cacheKey(T.sid, T.tid), d);
   T.savedAt = new Date().toISOString();
   if (!hasCaches()) return 0;
   let n = 0;
   try {
     const c = await caches.open(FILE_CACHE);
-    for (const id of allFileIds(d)) {
+    const keep = new Set(allFileIds(d));
+    for (const id of prev ? allFileIds(prev.value) : []) if (!keep.has(id)) await c.delete(fileUrl(id));
+    for (const id of keep) {
       if (!(await c.match(fileUrl(id)))) {
         const res = await fetch(fileUrl(id), { credentials: 'same-origin' });
         if (res.ok) await c.put(fileUrl(id), res);
@@ -215,14 +219,16 @@ async function saveOffline(d) {
   return n;
 }
 async function clearOffline() {
+  T.savedAt = null;
+  T.fileCount = null;
   if (!hasCaches()) return;
-  const d = T.data;
   try {
+    const prev = await getJson(cacheKey(T.sid, T.tid));
     await (await caches.open(DATA_CACHE)).delete(cacheKey(T.sid, T.tid));
     const c = await caches.open(FILE_CACHE);
-    for (const id of allFileIds(d)) await c.delete(fileUrl(id));
+    const ids = new Set([...(T.data ? allFileIds(T.data) : []), ...(prev ? allFileIds(prev.value) : [])]);
+    for (const id of ids) await c.delete(fileUrl(id));
   } catch (e) { /* 무시 */ }
-  T.savedAt = null;
 }
 
 function setOffline(on, savedAt) {
@@ -255,8 +261,11 @@ async function loadTrip() {
     d = await request('GET', api());
     setOffline(false);
     T.data = d;
+    // 저장해 둔 여행만 최신으로 덮어쓴다
+    const saved = await getJson(cacheKey(T.sid, T.tid));
+    T.savedAt = saved ? saved.savedAt : null;
     render();
-    saveOffline(d).then(n => { T.fileCount = n; renderSavedNote(); });
+    if (saved) saveOffline(d).then(n => { T.fileCount = n; renderSavedNote(); });
     return;
   } catch (e) {
     if (e.status !== 0) throw e;
@@ -274,6 +283,8 @@ function open(sid, tid, push = true) {
   T.sid = sid;
   T.tid = tid;
   T.data = null;
+  T.savedAt = null;
+  T.fileCount = null;
   T.tab = 'plan';
   T.ticketCat = 'all';
   const url = tid ? `/trip?space=${encodeURIComponent(sid)}&id=${encodeURIComponent(tid)}` : '/trip';
@@ -388,6 +399,7 @@ function renderTrip(root) {
   on(root, 'click', '[data-act=list]', () => open(null, null));
   on(root, 'click', '[data-act=edit]', () => tripDialog(t));
   on(root, 'click', '[data-act=more]', () => moreDialog());
+  on(root, 'click', '[data-act=save-offline]', () => saveNow());
   const tab = $('#tab', root);
   ({ plan: renderPlan, tickets: renderTickets, checks: renderChecks, expenses: renderExpenses })[T.tab](tab);
 }
@@ -402,7 +414,24 @@ function localNow(zone) {
 function renderSavedNote() {
   const el = $('#saved-note');
   if (!el || !T.data) return;
-  el.textContent = T.offline ? '' : T.savedAt ? `📥 오프라인 저장됨 · 티켓 ${T.fileCount ?? allFileIds(T.data).length}개 · ${fmtTime(T.savedAt)}` : '';
+  if (T.offline) { el.innerHTML = ''; return; }
+  if (T.savedAt) {
+    el.textContent = `📥 오프라인 저장됨 · 티켓 ${T.fileCount ?? allFileIds(T.data).length}개 · ${fmtTime(T.savedAt)}`;
+    return;
+  }
+  // 출발 2주 전부터 여행이 끝날 때까지는 저장을 권한다
+  const t = trip();
+  const soon = daysBetween(today(), t.startDate) <= 14 && today() <= t.endDate;
+  el.innerHTML = `<button type="button" class="small ${soon ? '' : 'ghost'}" data-act="save-offline"
+    title="이 기기에 일정·티켓을 저장해 인터넷 없이도 봐요">📥 오프라인 저장</button>${soon ? ' <span>아직 저장 안 함</span>' : ''}`;
+}
+
+/** "📥 오프라인 저장": 이 여행을 이 기기에 저장 (이후 열 때마다 최신으로 덮어씀) */
+async function saveNow() {
+  setStatus('오프라인 저장 중…');
+  T.fileCount = await saveOffline(T.data);
+  savedNow('오프라인 저장');
+  renderSavedNote();
 }
 
 // ───────── 일정 탭 ─────────
@@ -1146,13 +1175,13 @@ function moreDialog() {
   const dlg = $('#dlg');
   dlg.innerHTML = `<form method="dialog">
     <h3>오프라인 저장</h3>
-    <div class="small">이 여행을 열 때마다 일정·티켓을 이 기기에 저장해요. 인터넷이 없을 때도 볼 수 있어요 (고치기는 온라인에서만).</div>
+    <div class="small">저장해 둔 여행은 인터넷이 없을 때도 일정·티켓을 볼 수 있어요 (고치기는 온라인에서만). 한 번 저장하면 열 때마다 최신으로 바꿔 저장하고, 지운 티켓 파일은 이 기기에서도 지워요.</div>
     <div class="muted small">${T.savedAt ? `마지막 저장 ${fmtTime(T.savedAt)} · 티켓 파일 ${T.fileCount ?? allFileIds(T.data).length}개` : '아직 저장하지 않았어요.'}</div>
     <div class="muted small">아이폰은 홈 화면에 추가한 앱으로 쓰면 저장이 오래 남아요. 몇 주 동안 열지 않으면 iOS 가 지울 수 있으니 출발 전에 한 번 열어 두세요.</div>
     <div class="dlg-acts">
-      ${T.savedAt && !T.offline ? '<button type="button" class="danger" data-act="clear">저장본 지우기</button>' : ''}
+      ${T.savedAt && !T.offline ? '<button type="button" class="danger" data-act="clear">저장 해제</button>' : ''}
       <span class="grow"></span>
-      ${T.offline ? '' : '<button type="button" class="ghost" data-act="save">지금 다시 저장</button>'}
+      ${T.offline ? '' : `<button type="button" class="ghost" data-act="save">${T.savedAt ? '지금 다시 저장' : '📥 오프라인 저장'}</button>`}
       <button type="button" data-act="close">닫기</button>
     </div>
   </form>`;
@@ -1160,7 +1189,7 @@ function moreDialog() {
     const act = el.dataset.act;
     dlg.close();
     if (act === 'clear') { await clearOffline(); setStatus('이 기기의 저장본을 지웠어요'); renderSavedNote(); }
-    if (act === 'save') { T.fileCount = await saveOffline(T.data); savedNow('오프라인 저장'); renderSavedNote(); }
+    if (act === 'save') await saveNow();
   });
   dlg.showModal();
 }
