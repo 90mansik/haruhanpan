@@ -894,7 +894,7 @@ async function shrink(file) {
   if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
   let img;
   try {
-    img = await createImageBitmap(file);
+    img = await createImageBitmap(file, { imageOrientation: 'from-image' }); // 휴대폰 사진의 방향 정보대로 세운다
   } catch (e) { return file; }
   const max = 2000;
   const scale = Math.min(1, max / Math.max(img.width, img.height));
@@ -909,6 +909,32 @@ async function shrink(file) {
   const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.85));
   if (!blob || blob.size >= file.size) return file;
   return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+}
+
+/**
+ * 사진을 90° 돌려 새 파일로 올린다 (탁자에 놓고 찍어 눕혀진 티켓 등). 원래 파일은 티켓에서 빠지면 서버가 하루 뒤 정리한다.
+ * @param dir 1 = 오른쪽(시계 방향), -1 = 왼쪽
+ * @return 새 파일 id, 사진이 아니면(PDF) null
+ */
+async function rotateFile(fid, dir) {
+  const res = await fetch(fileUrl(fid), { credentials: 'same-origin' }).catch(() => null);
+  if (!res || !res.ok) throw new ApiError(res ? res.status : 0, '사진을 불러오지 못했어요');
+  const blob = await res.blob();
+  if (!blob.type.startsWith('image/')) return null;
+  const img = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  const canvas = document.createElement('canvas');
+  canvas.width = img.height;
+  canvas.height = img.width;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(dir * Math.PI / 2);
+  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  const out = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
+  if (!out) throw new ApiError(0, '사진을 돌리지 못했어요');
+  const [u] = await uploadFiles([new File([out], 'rotated.jpg', { type: 'image/jpeg' })]);
+  return u.id;
 }
 
 /** 파일들을 올리고 id·종류를 돌려준다 */
@@ -952,9 +978,14 @@ function ticketDialog(k) {
   const drawFiles = () => {
     $('.tp-files', dlg).innerHTML = files.map((id, i) => `<span class="tp-file">
       <img src="${fileUrl(id)}" alt="" data-fid="${esc(id)}">
-      <button type="button" class="icon" data-rm="${i}" title="빼기" aria-label="이 장 빼기">✕</button></span>`).join('')
+      <button type="button" class="icon" data-rm="${i}" title="빼기" aria-label="이 장 빼기">✕</button>
+      <button type="button" class="icon tp-rot l" data-rot="${i}" data-dir="-1" title="왼쪽으로 돌리기" aria-label="왼쪽으로 돌리기">↺</button>
+      <button type="button" class="icon tp-rot r" data-rot="${i}" data-dir="1" title="오른쪽으로 돌리기" aria-label="오른쪽으로 돌리기">↻</button></span>`).join('')
       + `<label class="tp-file tp-file-add" title="장 추가">＋<input type="file" accept="image/*,application/pdf" multiple hidden></label>`;
-    dlg.querySelectorAll('.tp-file img').forEach(img => img.addEventListener('error', () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'tp-pdf', textContent: 'PDF' }))));
+    dlg.querySelectorAll('.tp-file img').forEach(img => img.addEventListener('error', () => {
+      img.parentElement.querySelectorAll('.tp-rot').forEach(b => b.remove()); // PDF 는 돌리지 않음
+      img.replaceWith(Object.assign(document.createElement('span'), { className: 'tp-pdf', textContent: 'PDF' }));
+    }));
     $('.tp-file-add input', dlg).addEventListener('change', async e => {
       const add = [...e.target.files];
       if (!add.length) return;
@@ -981,6 +1012,16 @@ function ticketDialog(k) {
   drawFiles();
   const form = $('form', dlg);
   on(form, 'click', '[data-rm]', el => { files.splice(Number(el.dataset.rm), 1); drawFiles(); });
+  on(form, 'click', '[data-rot]', async el => {
+    const i = Number(el.dataset.rot);
+    form.querySelectorAll('.tp-rot').forEach(b => { b.disabled = true; });
+    try {
+      const id = await rotateFile(files[i], Number(el.dataset.dir));
+      if (id) files[i] = id;
+      setStatus(k.isNew ? '돌렸어요' : '돌렸어요 — 저장을 누르면 반영돼요');
+    } catch (err) { showError(err); }
+    drawFiles();
+  });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const f = form.elements;
@@ -1005,10 +1046,11 @@ function ticketDialog(k) {
 // ───────── 티켓 크게 보기 ─────────
 const V = { pages: [], i: 0, bright: false, lock: null };
 
+// 보이는 티켓(분류 필터)의 모든 장을 이어서 넘긴다. 일정 탭에서 열면 전체 티켓
+const viewerPages = () => (T.tab === 'tickets' ? visibleTickets() : T.data.tickets).flatMap(k => k.fileIds.map((fid, j) => ({ k, fid, j })));
+
 function openViewer(ticketId) {
-  // 보이는 티켓(분류 필터)의 모든 장을 이어서 넘긴다. 일정 탭에서 열면 전체 티켓
-  const list = T.tab === 'tickets' ? visibleTickets() : T.data.tickets;
-  V.pages = list.flatMap(k => k.fileIds.map((fid, j) => ({ k, fid, j })));
+  V.pages = viewerPages();
   V.i = Math.max(0, V.pages.findIndex(p => p.k.id === ticketId));
   const dlg = $('#viewer');
   dlg.addEventListener('close', releaseLock, { once: true });
@@ -1038,10 +1080,13 @@ function drawViewer() {
       <button type="button" class="ghost small" data-v="bright" title="QR·바코드를 찍을 때">${V.bright ? '☀️ 밝게 끄기' : '☀️ 화면 밝게'}</button>
       ${k.placeRef && placeName(k.placeRef) ? `<button type="button" class="ghost small" data-v="plan">🗓 ${esc(placeName(k.placeRef))}</button>` : ''}
       <a class="btn small" href="${fileUrl(fid)}" target="_blank" rel="noopener" download>저장·열기</a>
+      ${canEdit() && !T.offline ? `<button type="button" class="ghost small tp-v-rot" data-v="rot" data-dir="-1" title="왼쪽으로 돌리기" aria-label="왼쪽으로 돌리기">↺</button>
+        <button type="button" class="ghost small tp-v-rot" data-v="rot" data-dir="1" title="오른쪽으로 돌리기" aria-label="오른쪽으로 돌리기">↻</button>` : ''}
       ${canEdit() ? '<button type="button" class="ghost small" data-v="edit">✎ 수정</button>' : ''}
     </div>`;
   const img = $('.tp-v-img img', dlg);
   img.addEventListener('error', () => {
+    dlg.querySelectorAll('.tp-v-rot').forEach(b => b.remove());
     img.parentElement.innerHTML = `<div class="tp-v-pdf"><span class="tp-pdf big">PDF</span>
       <a class="btn" href="${fileUrl(fid)}" target="_blank" rel="noopener">PDF 열기</a>
       <span class="small">새 탭에서 열려요. 오프라인에서도 저장해 둔 PDF 는 열 수 있어요.</span></div>`;
@@ -1056,6 +1101,7 @@ function drawViewer() {
     if (v === 'bright') { V.bright = !V.bright; V.bright ? requestLock() : releaseLock(); drawViewer(); }
     if (v === 'plan') { dlg.close(); const pl = placeById(k.placeRef); T.tab = 'plan'; T.wish = pl.dayNo == null; if (pl.dayNo) T.day = pl.dayNo; T.focus = pl.id; render(); }
     if (v === 'edit') { dlg.close(); ticketDialog(k); }
+    if (v === 'rot') rotateInViewer(Number(b.dataset.dir));
   };
   dlg.onkeydown = e => {
     if (e.key === 'ArrowLeft' && V.i > 0) { V.i--; drawViewer(); }
@@ -1074,6 +1120,25 @@ function drawViewer() {
     if (dx > 0 && V.i > 0) { V.i--; drawViewer(); }
   });
 }
+/** 크게 보기에서 지금 장을 돌려 티켓에 바로 저장하고, 같은 장을 다시 보여 준다 */
+async function rotateInViewer(dir) {
+  const { k, fid, j } = V.pages[V.i];
+  $('#viewer').querySelectorAll('.tp-v-rot').forEach(b => { b.disabled = true; });
+  try {
+    setStatus('돌리는 중…');
+    const id = await rotateFile(fid, dir);
+    if (!id) return;
+    await request('PUT', `${api()}/tickets/${encodeURIComponent(k.id)}`, {
+      title: k.title, category: k.category, memo: k.memo, fileIds: k.fileIds.map((x, n) => (n === j ? id : x)),
+      dayNo: k.dayNo, placeRef: k.placeRef, sort: k.sort, version: k.version });
+    savedNow('돌림');
+  } catch (err) { showError(err); }
+  await loadTrip().catch(() => {});
+  V.pages = viewerPages();
+  V.i = Math.min(V.i, V.pages.length - 1);
+  drawViewer();
+}
+
 /** "화면 밝게": 웹에서는 밝기를 바꿀 수 없어 흰 바탕으로 바꾸고 화면이 꺼지지 않게만 한다 */
 async function requestLock() {
   try { if ('wakeLock' in navigator) V.lock = await navigator.wakeLock.request('screen'); } catch (e) { /* 지원 안 함 */ }
