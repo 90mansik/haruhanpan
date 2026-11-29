@@ -14,14 +14,40 @@ const KEEP = [VERSION, 'haru-trip-data', 'haru-trip-files'];
 const OFFLINE = ['/offline.html', '/offline.js', '/style.css', '/theme.js', '/favicon.svg'];
 const TRIP_FILES = ['/trip.js', '/menu.js', '/style.css', '/theme.js', '/favicon.svg', '/manifest.json'];
 
+// 하루여행 화면 (오프라인 보기에 필요한 화면 파일)
+const TRIP_SHELL = ['/trip', ...TRIP_FILES];
+// 저장된 응답으로 쓸 수 있는지 (로그인 화면으로 넘어간 응답은 안 됨)
+const usable = res => res && res.ok && !res.redirected && res.type === 'basic';
+
+// 설치할 때 하루여행 화면도 미리 받아 둔다 (로그인돼 있을 때만 받아지고, 실패해도 설치는 계속).
+// 예전엔 버전을 올리면 화면 파일이 다음에 하루여행을 열 때까지 비어서, 그사이 오프라인이면 저장본을 못 열었다
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(OFFLINE)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(async c => {
+    await c.addAll(OFFLINE);
+    await Promise.all(TRIP_SHELL.map(async url => {
+      try {
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        if (usable(res)) await c.put(url, res);
+      } catch (err) { /* 인터넷 없음: 예전 저장본을 activate 에서 옮긴다 */ }
+    }));
+  }).then(() => self.skipWaiting()));
 });
 
+// 예전 저장본을 지우기 전에, 새 저장소에 없는 하루여행 화면 파일은 옮겨 둔다
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => !KEEP.includes(k)).map(k => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  e.waitUntil((async () => {
+    const cur = await caches.open(VERSION);
+    for (const key of (await caches.keys()).filter(k => !KEEP.includes(k))) {
+      const old = await caches.open(key);
+      for (const url of TRIP_SHELL) {
+        if (await cur.match(url)) continue;
+        const res = await old.match(url);
+        if (res) await cur.put(url, res);
+      }
+      await caches.delete(key);
+    }
+    await self.clients.claim();
+  })());
 });
 
 const SLOW_MS = 4000;
@@ -36,7 +62,7 @@ function networkFirst(req, key) {
     let done = false;
     const finish = res => { if (!done) { done = true; resolve(res); } };
     fetch(req).then(res => {
-      if (res.ok && !res.redirected && res.type === 'basic') {
+      if (usable(res)) {
         const copy = res.clone();
         caches.open(VERSION).then(c => c.put(key, copy));
       }
