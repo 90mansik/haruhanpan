@@ -76,6 +76,32 @@ const toMinor = (text, c) => { const v = parseFloat(String(text).replace(/,/g, '
 const fromMinor = (minor, c) => String(minor / 10 ** digitsOf(c));
 const unitLabel = c => `${PER100.has(c) ? 100 : 1}${CURRENCIES[c] || c}`;
 
+// 금액 묶음: {통화: 최소 단위 합}
+const addSum = (sums, c, v) => { if (v) sums[c] = (sums[c] || 0) + v; return sums; };
+const sumText = sums => Object.entries(sums).map(([c, v]) => money(v, c)).join(' + ');
+/** 일정의 예상 금액 (통화가 비면 여행 통화) */
+const budgetOf = p => (p.budget ? { [p.budgetCurrency || trip().currency]: p.budget } : {});
+/** 그 일정에서 쓴 경비 */
+const spentOf = id => T.data.expenses.filter(e => e.placeRef === id).reduce((m, e) => addSum(m, e.currency, e.amount), {});
+/** 대략 원화 "약 17만 원" (환율을 모르는 통화가 있으면 빈칸) */
+function approxWon(sums) {
+  let total = 0;
+  for (const [c, v] of Object.entries(sums)) {
+    const rate = rateOf({ currency: c });
+    if (!rate) return '';
+    total += v / 10 ** digitsOf(c) * rate;
+  }
+  return total && Object.keys(sums).some(c => c !== 'KRW') ? `약 ${won(Math.round(total))}` : '';
+}
+/** 카드 아래 "예상 €25 · 씀 €32.50" */
+function costLine(p) {
+  const b = budgetOf(p), sp = spentOf(p.id);
+  if (!Object.keys(b).length && !Object.keys(sp).length) return '';
+  return `<div class="small tp-cost">${Object.keys(b).length ? `<span>예상 ${sumText(b)}</span>` : ''}${Object.keys(sp).length ? `<span class="spent">씀 ${sumText(sp)}</span>` : ''}</div>`;
+}
+// 일정 분류 → 경비 분류
+const EXP_OF_PLACE = { sight: 'sight', food: 'food', shop: 'shop', stay: 'stay', move: 'transit', etc: 'etc' };
+
 function on(root, type, selector, fn) {
   root.addEventListener(type, e => {
     const el = e.target.closest(selector);
@@ -517,6 +543,7 @@ function renderPlan(root) {
   on(root, 'click', '[data-act=add-place]', () => placeDialog(null));
   on(root, 'click', '[data-ticket]', (el, e) => { e.stopPropagation(); openViewer(el.dataset.ticket); });
   on(root, 'click', '[data-pick]', el => scheduleDialog(placeById(el.dataset.pick)));
+  on(root, 'click', '[data-spend]', (el, e) => { e.stopPropagation(); expenseDialog(null, placeById(el.dataset.spend)); });
   on(root, 'click', '.tp-place, .tp-wish-row', (el, e) => {
     if (e.target.closest('a, button, select')) return;
     if (canEdit()) placeDialog(placeById(el.dataset.id));
@@ -533,9 +560,14 @@ const must = p => p.must ? '<span class="tp-must" title="꼭 가기">⭐</span>'
 function dayPanel(wish) {
   const tree = dayTree(T.day);
   const route = routeUrl(flatDay(T.day));
+  const dayBudget = flatDay(T.day).reduce((m, p) => { Object.entries(budgetOf(p)).forEach(([c, v]) => addSum(m, c, v)); return m; }, {});
+  const daySpent = T.data.expenses.filter(e => e.dayNo === T.day).reduce((m, e) => addSum(m, e.currency, e.amount), {});
+  const dayCost = [Object.keys(dayBudget).length ? `예상 ${sumText(dayBudget)}${approxWon(dayBudget) ? ` (${approxWon(dayBudget)})` : ''}` : '',
+    Object.keys(daySpent).length ? `씀 ${sumText(daySpent)}` : ''].filter(Boolean).join(' · ');
   let html = `<section class="panel tp-plan">
     <div class="panel-head">
       <h2>${dayLabel(T.day)}</h2>
+      ${dayCost ? `<span class="muted small tp-day-cost">${dayCost}</span>` : ''}
       <span class="grow"></span>
       ${route ? `<a class="btn small" href="${esc(route)}" target="_blank" rel="noopener" title="주소가 있는 장소만 이어서 보여 줍니다">🗺 이 날 동선 구글맵에서 보기</a>` : ''}
       ${canEdit() ? '<button type="button" class="small" data-act="add-place">＋ 장소</button>' : ''}
@@ -553,10 +585,12 @@ function dayPanel(wish) {
           <span class="tp-cat" style="--c: ${PLACE_COLOR[p.category] || PLACE_COLOR.etc}">${PLACE_CAT[p.category] || '기타'}</span></div>
         ${p.address ? `<div class="muted small">${esc(p.address)}</div>` : ''}
         ${p.memo ? `<div class="small tp-memo">${esc(p.memo)}</div>` : ''}
+        ${costLine(p)}
         <div class="tp-links small">
           <a href="${esc(mapUrl(p))}" target="_blank" rel="noopener">구글맵</a>
           <a href="${esc(dirUrl(p))}" target="_blank" rel="noopener">길찾기</a>
           ${tickets.map(k => `<button type="button" class="tp-tk" data-ticket="${esc(k.id)}">🎫 ${esc(k.title)}</button>`).join('')}
+          ${canEdit() && !T.offline ? `<button type="button" class="tp-tk" data-spend="${esc(p.id)}" title="이 일정에서 쓴 돈을 경비로">💴 경비</button>` : ''}
         </div>
       </div>
     </div>`;
@@ -611,6 +645,7 @@ function wishRow(p, mode) {
         <span class="tp-cat" style="--c: ${c}">${PLACE_CAT[p.category] || '기타'}</span>
         ${p.area && (mode === 'list' || T.wishAll) ? `<span class="muted small">${esc(p.area)}</span>` : ''}</div>
       ${p.memo ? `<div class="small muted tp-memo">${esc(p.memo)}</div>` : ''}
+      ${costLine(p)}
       <div class="tp-links small">
         <a href="${esc(mapUrl(p))}" target="_blank" rel="noopener">구글맵</a>
         <a href="${esc(dirUrl(p))}" target="_blank" rel="noopener">길찾기</a>
@@ -638,7 +673,8 @@ function sortFor(day, time, category, parentRef, selfId) {
 const placeBody = (p, over = {}) => ({
   dayNo: p.dayNo, sort: p.sort, time: p.time, name: p.name, category: p.category, address: p.address, memo: p.memo,
   moveMode: p.moveMode, moveMinutes: p.moveMinutes, moveMemo: p.moveMemo, placeId: p.placeId || '', lat: p.lat ?? null, lng: p.lng ?? null,
-  area: p.area || '', must: !!p.must, parentRef: p.parentRef || '', version: p.version, ...over,
+  area: p.area || '', must: !!p.must, parentRef: p.parentRef || '', budget: p.budget || null, budgetCurrency: p.budgetCurrency || '',
+  version: p.version, ...over,
 });
 /** 장소를 day 끝으로 (day 가 null 이면 다시 가고 싶은 곳으로, 하위 일정이었으면 하위에서 빠짐) */
 function schedulePlace(p, day) {
@@ -798,6 +834,9 @@ function placeDialog(p) {
       <label class="field"><span>도시</span><input type="text" name="area" maxlength="50" list="tp-area-list" value="${esc(p.area || '')}" placeholder="예: 마드리드">
         <datalist id="tp-area-list">${areas().map(a => `<option value="${esc(a)}">`).join('')}</datalist></label>
       <label class="field check"><input type="checkbox" name="must" ${p.must ? 'checked' : ''}><span>⭐ 꼭 가기</span></label>
+      <label class="field"><span>예상 금액 (계획용 · 정산에 안 들어감)</span><input type="text" name="budget" inputmode="decimal"
+        value="${p.budget ? fromMinor(p.budget, p.budgetCurrency || trip().currency) : ''}" placeholder="예: 25"></label>
+      <label class="field"><span>통화</span><select name="budgetCurrency">${options(CURRENCIES, p.budgetCurrency || trip().currency)}</select></label>
       <label class="field full"><span>메모</span><textarea name="memo" rows="2" maxlength="1000">${esc(p.memo)}</textarea></label>
       <label class="field"><span>다음 장소까지</span><select name="moveMode"><option value="">-</option>${options(MOVE, p.moveMode)}</select></label>
       <label class="field"><span>걸리는 시간(분)</span><input type="number" name="moveMinutes" min="0" max="1440" inputmode="numeric" value="${p.moveMinutes ?? ''}"></label>
@@ -833,6 +872,8 @@ function placeDialog(p) {
       time: f.time.value, name: f.name.value.trim(), category: f.category.value, address: f.address.value.trim(), memo: f.memo.value.trim(),
       moveMode: f.moveMode.value, moveMinutes: f.moveMinutes.value === '' ? null : Number(f.moveMinutes.value), moveMemo: f.moveMemo.value.trim(),
       area: f.area.value.trim(), must: f.must.checked,
+      budget: toMinor(f.budget.value, f.budgetCurrency.value) || null,
+      budgetCurrency: f.budgetCurrency.value === trip().currency ? '' : f.budgetCurrency.value,
     });
     if (!body.name) { f.name.focus(); return; }
     dlg.close();
@@ -1277,7 +1318,7 @@ function renderExpenses(root) {
         ${es.map(e => `<button type="button" class="tp-exp" data-id="${esc(e.id)}">
           <span class="tp-exp-main"><b>${esc(e.title)}</b>
             <span class="muted small">${EXP_CAT[e.category] || '기타'} · ${esc(userName(e.paidBy))} 냄${many ? ' · ' + esc(splitText(e)) : ''}
-              ${e.ticketRef ? ' · 🎫' : ''}${e.ledgerRef ? ' · <span class="tp-sent">가계부에 보냄</span>' : ''}</span></span>
+              ${e.ticketRef ? ' · 🎫' : ''}${e.placeRef && placeName(e.placeRef) ? ' · 📍 ' + esc(placeName(e.placeRef)) : ''}${e.ledgerRef ? ' · <span class="tp-sent">가계부에 보냄</span>' : ''}</span></span>
           <span class="tp-amt">${money(e.amount, e.currency)}${e.currency !== 'KRW' && rateOf(e) ? `<span class="muted small">≈ ${won(Math.round(e.amount / 10 ** digitsOf(e.currency) * rateOf(e)))}</span>` : ''}</span>
         </button>`).join('')}`).join('') : '<div class="empty">아직 기록한 경비가 없어요.</div>'}
     </section>
@@ -1285,6 +1326,10 @@ function renderExpenses(root) {
       <section class="panel">
         <h2>합계</h2>
         <div class="tp-total">${won(s.totalKrw)}</div>
+        ${(() => {
+          const plan = T.data.places.filter(p => p.dayNo != null).reduce((m, p) => { Object.entries(budgetOf(p)).forEach(([c, v]) => addSum(m, c, v)); return m; }, {});
+          return Object.keys(plan).length ? `<div class="small tp-plan-total">일정 예상 합계 <b>${sumText(plan)}</b>${approxWon(plan) ? ` · ${approxWon(plan)}` : ''}</div>` : '';
+        })()}
         <div class="muted small">원화로 바꾼 합계${s.unconverted ? ` · 환율 없는 ${s.unconverted}건 빠짐` : ''}${t.currency !== 'KRW' ? ` · ${unitLabel(t.currency)} = ${t.rateToKrw ? won(Math.round(t.rateToKrw * (PER100.has(t.currency) ? 100 : 1) * 100) / 100) : '환율 없음'}` : ''}</div>
       </section>
       ${s.byCurrency.length ? `<section class="panel"><h2>${many ? '정산' : '통화별'}</h2>${settle}
@@ -1296,17 +1341,22 @@ function renderExpenses(root) {
   on(root, 'click', '.tp-exp', el => expenseDialog(T.data.expenses.find(e => e.id === el.dataset.id)));
 }
 
-function expenseDialog(e) {
+/** 경비 1건. place 를 주면(일정의 "💴 경비") 그 일정의 이름·일차·분류·예상 금액을 미리 채우고 연결한다 */
+function expenseDialog(e, place) {
   const isNew = !e;
   const t = trip();
-  e = e || { id: 'e' + uid(), title: '', amount: 0, currency: t.currency, rateToKrw: null, dayNo: T.day || null, category: 'food',
-    paidBy: T.me.id, splitWith: [], ticketRef: '' };
+  e = e || { id: 'e' + uid(), title: place ? place.name : '', amount: place && place.budget ? place.budget : 0,
+    currency: place && place.budget && place.budgetCurrency ? place.budgetCurrency : t.currency, rateToKrw: null,
+    dayNo: place ? place.dayNo : T.day || null, category: place ? EXP_OF_PLACE[place.category] || 'etc' : 'food',
+    paidBy: T.me.id, splitWith: [], ticketRef: '', placeRef: place ? place.id : '' };
   const ro = !canEdit();
   const dis = ro ? 'disabled' : '';
   const dlg = $('#dlg');
   const ms = members();
   const all = !e.splitWith.length;
   const ticketOpts = '<option value="">(연결 안 함)</option>' + T.data.tickets.map(k => `<option value="${esc(k.id)}" ${k.id === e.ticketRef ? 'selected' : ''}>${esc(k.title)}</option>`).join('');
+  const placeOpts = Array.from({ length: dayCount() }, (_, i) => i + 1).flatMap(d => flatDay(d).map(p =>
+    `<option value="${esc(p.id)}" ${p.id === e.placeRef ? 'selected' : ''}>${d}일차 · ${p.parentRef ? '↳ ' : ''}${esc(p.name)}</option>`)).join('');
   dlg.innerHTML = `<form method="dialog" autocomplete="off">
     <h3>${isNew ? '경비 추가' : '경비'} ${ro ? '<span class="badge lang">보기 전용</span>' : ''}</h3>
     <div class="fields">
@@ -1322,6 +1372,7 @@ function expenseDialog(e) {
       <div class="field full"><span>나눌 사람</span><div class="row tp-split">${ms.map(m => `<label class="field check"><input type="checkbox" name="split" value="${esc(m.id)}"
         ${all || e.splitWith.includes(m.id) ? 'checked' : ''} ${dis}><span>${esc(m.name)}</span></label>`).join('')}</div></div>` : ''}
       ${T.data.tickets.length ? `<label class="field full"><span>연결할 티켓</span><select name="ticketRef" ${dis}>${ticketOpts}</select></label>` : ''}
+      ${placeOpts ? `<label class="field full"><span>연결할 일정</span><select name="placeRef" ${dis}><option value="">(연결 안 함)</option>${placeOpts}</select></label>` : ''}
     </div>
     ${e.ledgerRef ? '<div class="muted small">하루가계부에 보낸 경비예요. 여기서 고쳐도 가계부 내역은 그대로예요.</div>' : ''}
     <div class="dlg-acts">
@@ -1349,7 +1400,7 @@ function expenseDialog(e) {
     const body = { title: f.title.value.trim(), amount, currency: cur, category: f.category.value, dayNo: f.dayNo.value ? Number(f.dayNo.value) : null,
       rateToKrw: cur !== 'KRW' && rate > 0 ? rate / (PER100.has(cur) ? 100 : 1) : null,
       paidBy: f.paidBy ? f.paidBy.value : e.paidBy, splitWith: checked.length === ms.length ? [] : checked,
-      ticketRef: f.ticketRef ? f.ticketRef.value : e.ticketRef, version: e.version };
+      ticketRef: f.ticketRef ? f.ticketRef.value : e.ticketRef, placeRef: f.placeRef ? f.placeRef.value : e.placeRef || '', version: e.version };
     dlg.close();
     await send('PUT', `${api()}/expenses/${encodeURIComponent(e.id)}`, body).catch(() => {});
   });

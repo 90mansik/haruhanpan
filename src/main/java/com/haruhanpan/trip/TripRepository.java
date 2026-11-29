@@ -247,8 +247,10 @@ public class TripRepository {
 			jdbc.sql(sql).param("id", id).param("tid", tripId).param("sid", spaceId).update();
 		}
 		if (deleted == TripPart.PLACES) {
-			// 지운 일정의 하위 일정은 그날의 일반 일정으로
+			// 지운 일정의 하위 일정은 그날의 일반 일정으로, 그 일정에서 쓴 경비는 연결만 끊는다
 			jdbc.sql("UPDATE trip_places SET parent_ref = NULL WHERE parent_ref = :id AND trip_id = :tid AND space_id = :sid")
+				.param("id", id).param("tid", tripId).param("sid", spaceId).update();
+			jdbc.sql("UPDATE trip_expenses SET place_ref = NULL WHERE place_ref = :id AND trip_id = :tid AND space_id = :sid")
 				.param("id", id).param("tid", tripId).param("sid", spaceId).update();
 		}
 	}

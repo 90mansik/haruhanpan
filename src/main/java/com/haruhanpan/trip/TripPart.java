@@ -24,7 +24,8 @@ enum TripPart {
 			num("dayNo", "day_no"), dec("sort", "sort_no"), text("time", "start_time"), text("name"), text("category"),
 			text("memo"), text("address"), text("placeId", "place_id"), dec("lat"), dec("lng"),
 			text("moveMode", "move_mode"), num("moveMinutes", "move_minutes"), text("moveMemo", "move_memo"),
-			text("area"), bool("must"), text("parentRef", "parent_ref")),
+			text("area"), bool("must"), text("parentRef", "parent_ref"),
+			num("budget"), text("budgetCurrency", "budget_currency")),
 
 	TICKETS("tickets", "trip_tickets", "sort_no, created_at, id",
 			list("fileIds", "file_ids"), text("category"), text("title"), text("memo"), num("dayNo", "day_no"),
@@ -36,7 +37,7 @@ enum TripPart {
 	EXPENSES("expenses", "trip_expenses", "day_no, created_at, id",
 			num("dayNo", "day_no"), text("title"), text("category"), num("amount"), text("currency"),
 			dec("rateToKrw", "rate_to_krw"), text("paidBy", "paid_by"), list("splitWith", "split_with"),
-			text("ticketRef", "ticket_ref"), readOnly("ledgerRef", "ledger_ref"));
+			text("ticketRef", "ticket_ref"), readOnly("ledgerRef", "ledger_ref"), text("placeRef", "place_ref"));
 
 	enum Kind { TEXT, NUM, DEC, BOOL, LIST }
 

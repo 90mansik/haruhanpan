@@ -1124,3 +1124,8 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
 .tp-file .tp-rot.r { right: 0; border-radius: 6px 0 0 0; }
 .tp-file .tp-rot:disabled { opacity: .5; }
 .tp-v-rot { font-size: 18px; line-height: 1; padding: 4px 12px; }
+/* 하루여행 · 일정의 예상 금액 / 일정에서 쓴 경비 */
+.tp-cost { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tp-cost .spent { color: var(--text); font-weight: 600; }
+.tp-day-cost { align-self: center; font-variant-numeric: tabular-nums; }
+.tp-plan-total { margin-top: 6px; }

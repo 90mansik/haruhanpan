@@ -265,6 +265,30 @@ class TripTest {
 	}
 
 	@Test
+	void 일정의_예상_금액과_일정에서_쓴_경비() throws Exception {
+		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"센소지\",\"budget\":2500}").andExpect(status().isOk());
+		part("haru", "places", "p2", "{\"dayNo\":1,\"name\":\"면세점\",\"budget\":3000,\"budgetCurrency\":\"USD\"}").andExpect(status().isOk());
+		part("haru", "places", "p3", "{\"dayNo\":1,\"name\":\"x\",\"budget\":-1}").andExpect(status().isBadRequest());
+		part("haru", "places", "p3", "{\"dayNo\":1,\"name\":\"x\",\"budget\":100,\"budgetCurrency\":\"YEN\"}").andExpect(status().isBadRequest());
+		JsonNode places = trip("haru").get("places");
+		assertThat(find(places, "p1").get("budget").asLong()).isEqualTo(2500);
+		assertThat(find(places, "p1").get("budgetCurrency").asString()).isEmpty(); // 비우면 여행 통화
+		assertThat(find(places, "p2").get("budgetCurrency").asString()).isEqualTo("USD");
+
+		part("kim", "expenses", "e1", "{\"title\":\"센소지\",\"amount\":2800,\"dayNo\":1,\"placeRef\":\"p1\"}").andExpect(status().isOk());
+		part("kim", "expenses", "e2", "{\"title\":\"x\",\"amount\":100,\"placeRef\":\"nope\"}").andExpect(status().isBadRequest());
+		assertThat(trip("haru").get("expenses").get(0).get("placeRef").asString()).isEqualTo("p1");
+		// 예상 금액은 정산에 들어가지 않는다 (경비 2800 만)
+		assertThat(trip("haru").get("settlement").get("byCurrency").get(0).get("total").asLong()).isEqualTo(2800);
+
+		// 일정을 지우면 경비는 남고 연결만 끊긴다
+		as("haru", delete(base + "/places/p1"), null).andExpect(status().isOk());
+		JsonNode e1 = trip("haru").get("expenses").get(0);
+		assertThat(e1.get("placeRef").asString()).isEmpty();
+		assertThat(e1.get("amount").asLong()).isEqualTo(2800);
+	}
+
+	@Test
 	void 하위_일정은_상위를_따라_다닌다() throws Exception {
 		part("haru", "places", "lunch", "{\"dayNo\":1,\"name\":\"점심 식사\"}").andExpect(status().isOk());
 		part("haru", "places", "a", "{\"dayNo\":2,\"name\":\"호텔\"}").andExpect(status().isOk());

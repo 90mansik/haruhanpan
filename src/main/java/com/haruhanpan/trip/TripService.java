@@ -328,6 +328,14 @@ public class TripService {
 		c.put("moveMemo", optional(body.get("moveMemo"), "이동 메모", 200));
 		c.put("area", optional(body.get("area"), "도시", 50));
 		c.put("must", Boolean.TRUE.equals(body.get("must")));
+		// 예상 금액 (계획, 통화 최소 단위). 0·비움 = 없음. 통화가 비면 여행 통화
+		long budget = body.get("budget") instanceof Number n && n.doubleValue() == Math.floor(n.doubleValue()) ? n.longValue() : 0;
+		if (budget < 0 || budget > MAX_AMOUNT) {
+			throw new IllegalArgumentException("예상 금액은 0 이상 정수 (통화 최소 단위)");
+		}
+		String budgetCurrency = text(body.get("budgetCurrency"));
+		c.put("budget", budget == 0 ? null : budget);
+		c.put("budgetCurrency", budget == 0 || budgetCurrency.isEmpty() ? "" : currency(budgetCurrency));
 		return c;
 	}
 
@@ -392,6 +400,10 @@ public class TripService {
 		if (!ticketRef.isEmpty() && !trips.partExists(TripPart.TICKETS, spaceId, tripId, ticketRef)) {
 			throw new IllegalArgumentException("이 여행의 티켓이 아닙니다");
 		}
+		String placeRef = text(body.get("placeRef"));
+		if (!placeRef.isEmpty() && !trips.partExists(TripPart.PLACES, spaceId, tripId, placeRef)) {
+			throw new IllegalArgumentException("이 여행의 일정이 아닙니다");
+		}
 		Map<String, Object> c = new LinkedHashMap<>();
 		c.put("dayNo", day(body.get("dayNo"), days, false));
 		c.put("title", required(body.get("title"), "내용", 200));
@@ -402,6 +414,7 @@ public class TripService {
 		c.put("paidBy", paidBy);
 		c.put("splitWith", split);
 		c.put("ticketRef", ticketRef);
+		c.put("placeRef", placeRef);
 		return c;
 	}
 
