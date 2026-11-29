@@ -6,3 +6,4 @@ if (window.caches) {
     if (r) ['trip-offline', 'trip-offline-note'].forEach(id => document.getElementById(id).classList.remove('hidden'));
   }).catch(() => {});
 }
+document.getElementById('retry').addEventListener('click', () => location.reload());
