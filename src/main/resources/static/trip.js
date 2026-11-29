@@ -1021,7 +1021,7 @@ async function uploadFiles(files) {
 async function uploadTicket(files) {
   try {
     const up = await uploadFiles(files);
-    const k = { id: 'k' + uid(), title: files[0].name.replace(/\.\w+$/, '').slice(0, 200), category: 'etc', memo: '', dayNo: null, placeRef: '',
+    const k = { id: 'k' + uid(), title: '', category: 'etc', memo: '', dayNo: null, placeRef: '',
       fileIds: up.map(u => u.id), sort: 0, isNew: true };
     ticketDialog(k);
   } catch (err) { showError(err); }
@@ -1029,9 +1029,11 @@ async function uploadTicket(files) {
 
 function ticketDialog(k) {
   const dlg = $('#dlg');
-  const placeOpts = '<option value="">(연결 안 함)</option>' + Array.from({ length: dayCount() }, (_, i) => i + 1).flatMap(d =>
-    placesOf(d).map(p => `<option value="${esc(p.id)}" ${p.id === k.placeRef ? 'selected' : ''}>${d}일차 · ${esc(p.name)}</option>`)).join('')
-    + wishes().map(p => `<option value="${esc(p.id)}" ${p.id === k.placeRef ? 'selected' : ''}>💡 ${esc(p.name)}</option>`).join('');
+  // 연결할 일정: 일차를 고르면 그날 일정만, 날짜 없음이면 전부(가고 싶은 곳 포함)
+  const placeOpts = (day, v) => '<option value="">(연결 안 함)</option>'
+    + (day ? [day] : Array.from({ length: dayCount() }, (_, i) => i + 1)).flatMap(d =>
+      flatDay(d).map(p => `<option value="${esc(p.id)}" ${p.id === v ? 'selected' : ''}>${day ? '' : d + '일차 · '}${p.parentRef ? '↳ ' : ''}${p.time ? esc(p.time) + ' ' : ''}${esc(p.name)}</option>`)).join('')
+    + (day ? '' : wishes().map(p => `<option value="${esc(p.id)}" ${p.id === v ? 'selected' : ''}>💡 ${esc(p.name)}</option>`).join(''));
   const files = [...k.fileIds];
   const drawFiles = () => {
     $('.tp-files', dlg).innerHTML = files.map((id, i) => `<span class="tp-file">
@@ -1057,7 +1059,7 @@ function ticketDialog(k) {
       <label class="field full"><span>이름 *</span><input type="text" name="title" maxlength="200" required value="${esc(k.title)}" placeholder="예: 인천 → 나리타 KE703"></label>
       <label class="field"><span>분류</span><select name="category">${options(TICKET_CAT, k.category)}</select></label>
       <label class="field"><span>일차</span><select name="dayNo">${dayOptions(k.dayNo, '(날짜 없음)')}</select></label>
-      <label class="field full"><span>연결할 일정</span><select name="placeRef">${placeOpts}</select></label>
+      <label class="field full"><span>연결할 일정</span><select name="placeRef">${placeOpts(k.dayNo, k.placeRef)}</select></label>
       <label class="field full"><span>메모 (예약번호 등)</span><textarea name="memo" rows="2" maxlength="1000">${esc(k.memo)}</textarea></label>
     </div>
     <div class="dlg-acts">
@@ -1069,6 +1071,10 @@ function ticketDialog(k) {
   </form>`;
   drawFiles();
   const form = $('form', dlg);
+  form.elements.dayNo.addEventListener('change', () => {
+    const f = form.elements;
+    f.placeRef.innerHTML = placeOpts(f.dayNo.value ? Number(f.dayNo.value) : null, f.placeRef.value);
+  });
   on(form, 'click', '[data-rm]', el => { files.splice(Number(el.dataset.rm), 1); drawFiles(); });
   on(form, 'click', '[data-rot]', async el => {
     const i = Number(el.dataset.rot);
@@ -1083,7 +1089,7 @@ function ticketDialog(k) {
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const f = form.elements;
-    if (!f.title.value.trim()) { f.title.focus(); return; }
+    if (!f.title.value.trim()) { f.title.value = ''; f.title.reportValidity(); f.title.focus(); setStatus('티켓 이름을 입력해 주세요', true); return; }
     if (!files.length) { setStatus('파일이 한 장은 있어야 해요', true); return; }
     const place = T.data.places.find(p => p.id === f.placeRef.value);
     const body = { title: f.title.value.trim(), category: f.category.value, memo: f.memo.value.trim(), fileIds: files,
