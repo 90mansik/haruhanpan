@@ -265,6 +265,16 @@ class TripTest {
 	}
 
 	@Test
+	void 체크리스트는_목록별로() throws Exception {
+		part("haru", "checks", "c1", "{\"title\":\"카사 바트요 예매\",\"group\":\"예약할 것\"}").andExpect(status().isOk());
+		part("haru", "checks", "c2", "{\"title\":\"여권\"}").andExpect(status().isOk());
+		part("haru", "checks", "c3", "{\"title\":\"x\",\"group\":\"" + "가".repeat(31) + "\"}").andExpect(status().isBadRequest());
+		JsonNode checks = trip("haru").get("checks");
+		assertThat(find(checks, "c1").get("group").asString()).isEqualTo("예약할 것");
+		assertThat(find(checks, "c2").get("group").asString()).isEmpty();
+	}
+
+	@Test
 	void 일정의_예상_금액과_일정에서_쓴_경비() throws Exception {
 		part("haru", "places", "p1", "{\"dayNo\":1,\"name\":\"센소지\",\"budget\":2500}").andExpect(status().isOk());
 		part("haru", "places", "p2", "{\"dayNo\":1,\"name\":\"면세점\",\"budget\":3000,\"budgetCurrency\":\"USD\"}").andExpect(status().isOk());

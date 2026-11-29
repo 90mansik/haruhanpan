@@ -32,7 +32,7 @@ enum TripPart {
 			text("placeRef", "place_ref"), dec("sort", "sort_no")),
 
 	CHECKS("checks", "trip_checks", "sort_no, created_at, id",
-			text("title"), text("assigneeId", "assignee_id"), bool("done"), dec("sort", "sort_no")),
+			text("title"), text("assigneeId", "assignee_id"), bool("done"), dec("sort", "sort_no"), text("group", "grp")),
 
 	EXPENSES("expenses", "trip_expenses", "day_no, created_at, id",
 			num("dayNo", "day_no"), text("title"), text("category"), num("amount"), text("currency"),

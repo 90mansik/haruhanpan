@@ -372,6 +372,7 @@ public class TripService {
 		c.put("assigneeId", assignee);
 		c.put("done", Boolean.TRUE.equals(body.get("done")));
 		c.put("sort", decimal(body.get("sort")));
+		c.put("group", optional(body.get("group"), "목록 이름", 30)); // 비우면 화면에서 '준비물'
 		return c;
 	}
 

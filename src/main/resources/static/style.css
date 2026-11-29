@@ -1129,3 +1129,13 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
 .tp-cost .spent { color: var(--text); font-weight: 600; }
 .tp-day-cost { align-self: center; font-variant-numeric: tabular-nums; }
 .tp-plan-total { margin-top: 6px; }
+/* 하루여행 · 체크리스트 목록 카드 */
+.tp-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.tp-group-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; text-align: left;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--r-e); font-weight: 400;
+}
+.tp-group-card:hover { border-color: var(--accent); }
+.tp-group-name { font-weight: 700; font-size: 15px; }
+.tp-group-card .tp-progress { display: block; width: 100%; margin: 2px 0 0; }
+.tp-checks .panel-head .tp-back { margin-right: 2px; }

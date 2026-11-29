@@ -21,6 +21,8 @@ const T = {
   wishArea: '',          // 가고 싶은 곳 도시 칩 ('' = 전체)
   wishAll: false,        // 일차 화면 아래 후보: 다른 도시도 보기
   pickOpen: true,        // 일차 화면 아래 후보 펼침
+  checkGroup: null,      // 체크리스트 탭에서 들어가 있는 목록 (null = 목록 고르기)
+  newGroups: [],         // 방금 만든 (아직 항목 없는) 목록
   ticketCat: 'all',
   offline: false,        // 저장본으로 보는 중
   savedAt: null,         // 저장본 시각 (ISO)
@@ -46,6 +48,10 @@ const ZONES = { '': '(정하지 않음)', 'Asia/Seoul': '서울', 'Asia/Tokyo': 
   'Asia/Singapore': '싱가포르', 'Asia/Kuala_Lumpur': '쿠알라룸푸르', 'Asia/Makassar': '발리', 'Pacific/Guam': '괌·사이판',
   'Pacific/Honolulu': '하와이', 'Australia/Sydney': '시드니', 'Europe/London': '런던', 'Europe/Paris': '파리·로마·바르셀로나',
   'America/New_York': '뉴욕', 'America/Los_Angeles': 'LA·샌프란시스코' };
+/** 체크리스트 기본 목록 (항목이 없어도 늘 보임). 목록이 빈 항목은 '준비물' */
+const CHECK_GROUPS = ['예약할 것', '준비물', '쇼핑 리스트'];
+const GROUP_ICON = { '예약할 것': '📅', '준비물': '🎒', '쇼핑 리스트': '🛍' };
+const groupOf = c => c.group || '준비물';
 const DEFAULT_CHECKS = ['여권', '항공권·숙소 예약 확인', '충전기·보조배터리', '멀티 어댑터', '유심·eSIM', '상비약', '세면도구', '옷·잠옷', '현금·카드', '여행자 보험'];
 
 // ───────── 공통 유틸 ─────────
@@ -344,6 +350,8 @@ function open(sid, tid, push = true) {
   T.tab = 'plan';
   T.wish = false;
   T.wishArea = '';
+  T.checkGroup = null;
+  T.newGroups = [];
   T.ticketCat = 'all';
   const url = tid ? `/trip?space=${encodeURIComponent(sid)}&id=${encodeURIComponent(tid)}` : '/trip';
   if (push) history.pushState(null, '', url);
@@ -447,7 +455,7 @@ function renderTrip(root) {
     </div>
     ${cityChips()}
     <div class="seg tp-tabs" role="tablist">
-      ${[['plan', '🗓 일정'], ['tickets', `🎫 티켓 ${T.data.tickets.length || ''}`], ['checks', `✅ 준비물 ${T.data.checks.length ? done + '/' + T.data.checks.length : ''}`],
+      ${[['plan', '🗓 일정'], ['tickets', `🎫 티켓 ${T.data.tickets.length || ''}`], ['checks', `✅ 체크리스트 ${T.data.checks.length ? done + '/' + T.data.checks.length : ''}`],
         ['expenses', '💴 경비']].map(([k, label]) =>
         `<button type="button" role="tab" class="${T.tab === k ? 'on' : ''}" data-tab="${k}">${label}</button>`).join('')}
     </div>
@@ -1199,30 +1207,61 @@ function releaseLock() {
 }
 
 // ───────── 준비물 탭 ─────────
+/** 체크리스트 탭: 목록(예약할 것·준비물·쇼핑 리스트 …) 카드 → 들어가면 그 목록의 체크리스트 */
 function renderChecks(root) {
-  const list = [...T.data.checks].sort((a, b) => a.sort - b.sort || a.createdAt.localeCompare(b.createdAt));
+  const all = T.data.checks;
+  const groups = [...new Set([...CHECK_GROUPS, ...all.map(groupOf), ...T.newGroups])];
+  if (T.checkGroup && !groups.includes(T.checkGroup)) T.checkGroup = null;
+  if (!T.checkGroup) {
+    root.innerHTML = `<section class="panel tp-checks">
+      <div class="panel-head"><h2>체크리스트</h2><span class="grow"></span>
+        ${canEdit() ? '<button type="button" class="small" data-act="new-group">＋ 목록 추가</button>' : ''}</div>
+      <div class="tp-groups">${groups.map(g => {
+        const list = all.filter(c => groupOf(c) === g);
+        const done = list.filter(c => c.done).length;
+        return `<button type="button" class="tp-group-card" data-group="${esc(g)}">
+          <span class="tp-group-name">${GROUP_ICON[g] || '📝'} ${esc(g)}</span>
+          <span class="muted small">${list.length ? `${done} / ${list.length}` : '비어 있음'}</span>
+          ${list.length ? `<span class="tp-progress"><span style="width:${Math.round(done / list.length * 100)}%"></span></span>` : ''}
+        </button>`;
+      }).join('')}</div>
+    </section>`;
+    on(root, 'click', '[data-group]', el => { T.checkGroup = el.dataset.group; render(); });
+    on(root, 'click', '[data-act=new-group]', () => {
+      const name = (prompt('새 목록 이름 (예: 환전, 선물 살 것)') || '').trim().slice(0, 30);
+      if (!name) return;
+      if (!groups.includes(name)) T.newGroups.push(name);
+      T.checkGroup = name;
+      render();
+    });
+    return;
+  }
+  const g = T.checkGroup;
+  const list = all.filter(c => groupOf(c) === g).sort((a, b) => a.sort - b.sort || a.createdAt.localeCompare(b.createdAt));
   const done = list.filter(c => c.done).length;
   const team = isTeam();
   const assignOpts = v => '<option value="">담당 없음</option>' + members().map(m => `<option value="${esc(m.id)}" ${m.id === v ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
   root.innerHTML = `<section class="panel tp-checks">
     <div class="panel-head">
-      <h2>준비물 ${list.length ? `<span class="muted small">${done} / ${list.length}</span>` : ''}</h2>
+      <button type="button" class="icon tp-back" data-act="groups" title="목록으로" aria-label="목록으로">←</button>
+      <h2>${GROUP_ICON[g] || '📝'} ${esc(g)} ${list.length ? `<span class="muted small">${done} / ${list.length}</span>` : ''}</h2>
       <span class="grow"></span>
-      ${canEdit() && !list.length ? '<button type="button" class="ghost small" data-act="defaults">기본 목록 넣기</button>' : ''}
+      ${canEdit() && !list.length && g === '준비물' ? '<button type="button" class="ghost small" data-act="defaults">기본 목록 넣기</button>' : ''}
+      ${canEdit() && list.length && !CHECK_GROUPS.includes(g) ? '<button type="button" class="ghost small danger" data-act="del-group">목록 지우기</button>' : ''}
     </div>
     ${list.length ? `<div class="tp-progress"><span style="width:${Math.round(done / list.length * 100)}%"></span></div>` : ''}
     ${canEdit() ? `<form class="tp-check-add" autocomplete="off">
-      <input type="text" name="title" maxlength="200" placeholder="준비물 추가 (엔터)" aria-label="준비물">
+      <input type="text" name="title" maxlength="200" placeholder="${esc(g)}에 추가 (엔터)" aria-label="항목">
       ${team ? `<select name="assignee" aria-label="담당">${assignOpts('')}</select>` : ''}
       <button type="submit" class="small">추가</button></form>` : ''}
     <div class="tp-check-list">
       ${list.map(c => `<div class="tp-check ${c.done ? 'done' : ''}" data-id="${esc(c.id)}">
-        <input type="checkbox" ${c.done ? 'checked' : ''} ${canEdit() ? '' : 'disabled'} aria-label="${esc(c.title)} 챙김">
+        <input type="checkbox" ${c.done ? 'checked' : ''} ${canEdit() ? '' : 'disabled'} aria-label="${esc(c.title)} 완료">
         <span class="tp-check-t">${esc(c.title)}</span>
         ${c.assigneeId ? `<span class="tag">${esc(userName(c.assigneeId))}</span>` : ''}
         ${canEdit() ? `<button type="button" class="icon" data-edit title="고치기" aria-label="고치기">✎</button>
           <button type="button" class="icon" data-del title="지우기" aria-label="지우기">✕</button>` : ''}
-      </div>`).join('') || '<div class="empty">아직 준비물이 없어요.</div>'}
+      </div>`).join('') || '<div class="empty">아직 없어요.</div>'}
     </div>
   </section>`;
   const byId = id => T.data.checks.find(c => c.id === id);
@@ -1232,10 +1271,12 @@ function renderChecks(root) {
     e.preventDefault();
     const title = form.elements.title.value.trim();
     if (!title) return;
-    await send('PUT', `${api()}/checks/c${uid()}`, { title, assigneeId: form.elements.assignee ? form.elements.assignee.value : '', sort: nextSort() }).catch(() => {});
+    await send('PUT', `${api()}/checks/c${uid()}`, { title, group: g === '준비물' ? '' : g,
+      assigneeId: form.elements.assignee ? form.elements.assignee.value : '', sort: nextSort() }).catch(() => {});
     const again = $('.tp-check-add input[name=title]');
     if (again) again.focus();
   });
+  on(root, 'click', '[data-act=groups]', () => { T.checkGroup = null; render(); });
   on(root, 'change', '.tp-check input[type=checkbox]', async el => {
     const c = byId(el.closest('.tp-check').dataset.id);
     await send('PUT', `${api()}/checks/${encodeURIComponent(c.id)}`, { ...c, done: el.checked }).catch(() => {});
@@ -1244,7 +1285,17 @@ function renderChecks(root) {
     const c = byId(el.closest('.tp-check').dataset.id);
     await send('DELETE', `${api()}/checks/${encodeURIComponent(c.id)}`).catch(() => {});
   });
-  on(root, 'click', '[data-edit]', el => checkDialog(byId(el.closest('.tp-check').dataset.id), assignOpts));
+  on(root, 'click', '[data-edit]', el => checkDialog(byId(el.closest('.tp-check').dataset.id), assignOpts, groups));
+  on(root, 'click', '[data-act=del-group]', async () => {
+    if (!confirm(`"${g}" 목록과 항목 ${list.length}개를 지울까요?`)) return;
+    try {
+      setStatus('지우는 중…');
+      for (const c of list) await request('DELETE', `${api()}/checks/${encodeURIComponent(c.id)}`);
+      savedNow('지움');
+    } catch (err) { showError(err); }
+    T.checkGroup = null;
+    await loadTrip().catch(() => {});
+  });
   on(root, 'click', '[data-act=defaults]', async () => {
     let sort = nextSort();
     try {
@@ -1256,12 +1307,13 @@ function renderChecks(root) {
   });
 }
 
-function checkDialog(c, assignOpts) {
+function checkDialog(c, assignOpts, groups) {
   const dlg = $('#dlg');
   dlg.innerHTML = `<form method="dialog" autocomplete="off">
-    <h3>준비물</h3>
+    <h3>체크리스트 항목</h3>
     <div class="fields">
       <label class="field full"><span>이름</span><input type="text" name="title" maxlength="200" required value="${esc(c.title)}"></label>
+      <label class="field full"><span>목록</span><select name="group">${groups.map(g => `<option ${g === groupOf(c) ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
       ${isTeam() ? `<label class="field full"><span>담당</span><select name="assignee">${assignOpts(c.assigneeId)}</select></label>` : ''}
     </div>
     <div class="dlg-acts"><span class="grow"></span>
@@ -1274,7 +1326,8 @@ function checkDialog(c, assignOpts) {
     if (!title) return;
     dlg.close();
     await send('PUT', `${api()}/checks/${encodeURIComponent(c.id)}`,
-      { ...c, title, assigneeId: form.elements.assignee ? form.elements.assignee.value : c.assigneeId }).catch(() => {});
+      { ...c, title, group: form.elements.group.value === '준비물' ? '' : form.elements.group.value,
+        assigneeId: form.elements.assignee ? form.elements.assignee.value : c.assigneeId }).catch(() => {});
   });
   on(form, 'click', '[data-act=cancel]', () => dlg.close());
   dlg.showModal();
