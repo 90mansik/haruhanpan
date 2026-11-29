@@ -93,7 +93,7 @@ public class SecurityConfig {
 				.requestMatchers("/login.html", "/login.js", "/invite.html", "/invite.js", "/style.css", "/theme.js",
 						"/favicon.svg", "/api/session", "/api/health", "/api/invites/**", "/auth/google", "/error",
 						// 설치형 앱(PWA): 휴대폰은 manifest·아이콘을 로그인 정보 없이 받는다
-						"/manifest.json", "/sw.js", "/offline.html", "/icons/**").permitAll()
+						"/manifest.json", "/sw.js", "/offline.html", "/offline.js", "/icons/**").permitAll()
 				.anyRequest().authenticated())
 			.formLogin(form -> form
 				.loginPage("/login.html")

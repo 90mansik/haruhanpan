@@ -188,17 +188,23 @@ function setStatus(text, isError = false) {
 class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
+const READ_TIMEOUT = 8000; // 읽기는 8초 안에 답이 없으면 끊고 저장본으로 (신호만 잡히고 안 되는 인터넷에서 멈춰 있지 않게)
 async function request(method, path, body) {
   let res;
+  const ctl = method === 'GET' && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctl && setTimeout(() => ctl.abort(), READ_TIMEOUT);
   try {
     res = await fetch(path, {
       method,
       headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrfToken() },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'same-origin',
+      signal: ctl ? ctl.signal : undefined,
     });
   } catch (e) {
     throw new ApiError(0, '서버에 연결할 수 없습니다');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   if (res.status === 401) {
     setStatus('로그인이 만료되었습니다 — 새로고침 후 다시 로그인하세요', true);

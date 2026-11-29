@@ -25,7 +25,10 @@
     <h1>📡 인터넷에 연결되어 있지 않습니다</h1>
     <p class="muted" style="margin:0">하루한판은 서버에 저장된 최신 내용을 보여 주기 때문에 연결이 필요합니다.<br>연결되면 다시 시도해 주세요.</p>
     <button type="button" onclick="location.reload()">다시 시도</button>
+    <a class="btn ghost hidden" id="trip-offline" href="/trip">🧳 하루여행 저장본 보기</a>
+    <p class="muted small hidden" id="trip-offline-note" style="margin:0">하루여행에서 "오프라인 저장"한 여행은 인터넷 없이도 볼 수 있어요.</p>
   </section>
 </div>
+<script src="/offline.js"></script>
 </body>
 </html>
