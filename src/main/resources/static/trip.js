@@ -1247,7 +1247,7 @@ function renderChecks(root) {
       <h2>${GROUP_ICON[g] || '📝'} ${esc(g)} ${list.length ? `<span class="muted small">${done} / ${list.length}</span>` : ''}</h2>
       <span class="grow"></span>
       ${canEdit() && !list.length && g === '준비물' ? '<button type="button" class="ghost small" data-act="defaults">기본 목록 넣기</button>' : ''}
-      ${canEdit() && list.length && !CHECK_GROUPS.includes(g) ? '<button type="button" class="ghost small danger" data-act="del-group">목록 지우기</button>' : ''}
+      ${canEdit() && !CHECK_GROUPS.includes(g) ? '<button type="button" class="ghost small danger" data-act="del-group">목록 지우기</button>' : ''}
     </div>
     ${list.length ? `<div class="tp-progress"><span style="width:${Math.round(done / list.length * 100)}%"></span></div>` : ''}
     ${canEdit() ? `<form class="tp-check-add" autocomplete="off">
@@ -1287,6 +1287,9 @@ function renderChecks(root) {
   });
   on(root, 'click', '[data-edit]', el => checkDialog(byId(el.closest('.tp-check').dataset.id), assignOpts, groups));
   on(root, 'click', '[data-act=del-group]', async () => {
+    // 빈 목록은 화면에만 있으니 바로 빼고, 항목이 있으면 항목을 지운다
+    T.newGroups = T.newGroups.filter(x => x !== g);
+    if (!list.length) { T.checkGroup = null; render(); return; }
     if (!confirm(`"${g}" 목록과 항목 ${list.length}개를 지울까요?`)) return;
     try {
       setStatus('지우는 중…');
