@@ -119,8 +119,17 @@ const ticketsOfPlace = id => T.data.tickets.filter(k => k.placeRef === id);
 const fileUrl = id => `/files/${encodeURIComponent(id)}`;
 
 // ───────── 구글맵 링크 (키 없음) ─────────
-/** 구글맵 검색어: 좌표 > 주소 > 이름. (이름+주소를 붙이면 구글이 주소로 못 알아듣는 경우가 많다) */
-const placeQuery = p => p.lat != null && p.lng != null ? `${p.lat},${p.lng}` : p.address || p.name;
+/**
+ * 구글맵 검색어: 좌표 > "이름, 주소" > 이름.
+ * 가게·호텔은 "이름, 주소" 라야 그 주소의 건물이 아니라 그 가게로 간다 (주소만 주면 건물로 감).
+ * 단 이름이 한글이고 주소가 로마자(외국)면 이름은 내가 붙인 설명("포르투 스냅 투어")이라 구글이 못 찾으므로 주소만.
+ */
+function placeQuery(p) {
+  if (p.lat != null && p.lng != null) return `${p.lat},${p.lng}`;
+  if (!p.address) return p.name;
+  if (/[가-힣]/.test(p.name) && /[A-Za-z]/.test(p.address)) return p.address;
+  return `${p.name}, ${p.address}`;
+}
 const located = p => (p.lat != null && p.lng != null) || !!p.address;
 const mapUrl = p => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery(p))}`;
 const dirUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(placeQuery(p))}`;
