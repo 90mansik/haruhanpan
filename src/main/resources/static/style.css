@@ -1170,3 +1170,18 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
 .tp-search-none { padding: 10px; }
 /* 검색에서 고른 항목 잠깐 강조 */
 .tp-hit { outline: 2px solid var(--info); outline-offset: 2px; transition: outline-color .3s; }
+/* 상단 앱 전환 메뉴 (menu.js) */
+.app-switch { background: transparent; border: 0; padding: 4px 6px; margin-left: -6px; border-radius: var(--r-i); cursor: pointer; display: inline-flex; align-items: center; gap: 2px; }
+.app-switch:hover { background: var(--bg); }
+.app-caret { font-size: 11px; color: var(--muted); }
+.app-switch-icon { font-size: 18px; }
+.tools .app-link { display: none !important; } /* 앱 전환은 메뉴로 — 버튼은 같은 공간으로 가는 동작만 빌려 쓴다 */
+.app-menu {
+  position: absolute; z-index: 60; min-width: 190px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-e); box-shadow: 0 8px 24px rgba(0,0,0,.14);
+}
+.app-menu-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--r-i); color: var(--text); text-decoration: none; font-weight: 600; }
+.app-menu-item:hover { background: var(--bg); }
+.app-menu-item.on { color: var(--muted); cursor: default; }
+.app-menu-item.on:hover { background: transparent; }
+.app-here { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--muted); }
