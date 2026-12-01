@@ -1155,3 +1155,18 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
 @media (hover: hover) and (pointer: fine) {
   .tp-days { flex-wrap: wrap; overflow-x: visible; }
 }
+/* 하루여행 · 여행 안 검색 */
+.tp-search { position: relative; }
+.tp-search input { width: 100%; }
+.tp-search-results {
+  position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); max-height: 60vh; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-e); box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 4px;
+}
+.tp-search-hit {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; padding: 8px 10px;
+  background: transparent; color: var(--text); border: 0; border-radius: var(--r-i); font-weight: 400;
+}
+.tp-search-hit:hover, .tp-search-hit:focus { background: var(--bg); }
+.tp-search-none { padding: 10px; }
+/* 검색에서 고른 항목 잠깐 강조 */
+.tp-hit { outline: 2px solid var(--info); outline-offset: 2px; transition: outline-color .3s; }

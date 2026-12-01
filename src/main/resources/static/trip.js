@@ -27,6 +27,7 @@ const T = {
   offline: false,        // 저장본으로 보는 중
   savedAt: null,         // 저장본 시각 (ISO)
   focus: null,           // 잠깐 강조할 장소 id (티켓 → 일정으로)
+  hit: null,             // 검색에서 고른 항목 id: 다시 그린 뒤 그 자리로 스크롤하고 잠깐 강조
 };
 const DATA_CACHE = 'haru-trip-data';
 const FILE_CACHE = 'haru-trip-files';
@@ -396,6 +397,15 @@ function render() {
   if (!T.tid) { renderList(fresh); return; }
   if (!T.data) { fresh.innerHTML = '<div class="empty">불러오는 중…</div>'; return; }
   renderTrip(fresh);
+  if (T.hit) {
+    const el = fresh.querySelector(`[data-id="${CSS.escape(T.hit)}"]`);
+    T.hit = null;
+    if (el) {
+      el.classList.add('tp-hit');
+      el.scrollIntoView({ block: 'center' });
+      setTimeout(() => el.classList.remove('tp-hit'), 2500);
+    }
+  }
 }
 
 /** 여행 상태 글자: D-3 · 여행 중 2일차 · 지난 여행 */
@@ -460,6 +470,10 @@ function renderTrip(root) {
       <button type="button" class="ghost small" data-act="more" title="더 보기" aria-label="더 보기">⋯</button>
     </div>
     ${cityChips()}
+    <div class="tp-search">
+      <input type="search" id="trip-search" placeholder="🔍 일정·티켓·체크리스트·메모 검색" aria-label="여행 안에서 검색" autocomplete="off">
+      <div class="tp-search-results hidden" role="listbox"></div>
+    </div>
     <div class="seg tp-tabs" role="tablist">
       ${[['plan', '🗓 일정', ''], ['tickets', '🎫 티켓', T.data.tickets.length || ''], ['checks', '✅ 체크리스트', T.data.checks.length ? done + '/' + T.data.checks.length : ''],
         ['notes', '📝 메모', (T.data.notes || []).length || ''], ['expenses', '💴 경비', '']].map(([k, label, n]) =>
@@ -472,6 +486,7 @@ function renderTrip(root) {
   on(root, 'click', '[data-act=list]', () => open(null, null));
   on(root, 'click', '[data-act=edit]', () => tripDialog(t));
   on(root, 'click', '[data-act=more]', () => moreDialog());
+  bindSearch(root);
   on(root, 'click', '[data-city-day]', el => { T.tab = 'plan'; T.wish = false; T.day = Number(el.dataset.cityDay); render(); });
   on(root, 'click', '[data-act=save-offline]', () => saveNow());
   const tab = $('#tab', root);
@@ -505,6 +520,83 @@ function cityChips() {
   return `<div class="tp-cities">${list.map(c => `<button type="button" class="${now >= c.from && now <= c.to ? 'now' : ''}" data-city-day="${c.from}"
     style="--dc: var(--s${(c.from - 1) % 8 + 1})" title="${c.from}일차로 · ${c.to - c.from + 1}박"><i></i><b>${esc(c.area)}</b>
     <span>${mdRange(dayDate(c.from), dayDate(c.to + 1))}</span></button>`).join('')}</div>`;
+}
+
+// ───────── 여행 안 검색 ─────────
+/** 비교용: 대소문자·띄어쓰기 무시, 로마자 악센트 제거 (Gaudí → gaudi). 한글은 그대로 */
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC').toLowerCase().replace(/\s+/g, '');
+
+/** 검색 대상: [{id, kind, label, text, go}] — 장소·가고 싶은 곳·티켓·체크리스트·메모·경비 */
+function searchIndex() {
+  const d = T.data;
+  const out = [];
+  for (const p of d.places) {
+    const parent = p.parentRef ? placeById(p.parentRef) : null;
+    const label = p.dayNo == null ? `💡 ${p.name}`
+      : `${p.dayNo}일차 · ${parent ? `${parent.time ? parent.time + ' ' : ''}${parent.name} ↳ ` : (p.time ? p.time + ' ' : '')}${p.name}`;
+    out.push({ id: p.id, label, text: [p.name, p.address, p.memo, p.area], go: () => {
+      T.tab = 'plan';
+      T.wish = p.dayNo == null;
+      if (p.dayNo) T.day = p.dayNo;
+      T.focus = p.id;
+    } });
+  }
+  for (const k of d.tickets) out.push({ id: k.id, label: `🎫 ${k.title}`, text: [k.title, k.memo], go: () => { T.tab = 'tickets'; T.ticketCat = 'all'; } });
+  for (const c of d.checks) out.push({ id: c.id, label: `✅ ${groupOf(c)} · ${c.title}`, text: [c.title], go: () => { T.tab = 'checks'; T.checkGroup = groupOf(c); } });
+  for (const n of d.notes || []) out.push({ id: n.id, label: `📝 ${n.title}`, text: [n.title, n.body], go: () => { T.tab = 'notes'; } });
+  for (const e of d.expenses) out.push({ id: e.id, label: `💴 ${e.title} · ${money(e.amount, e.currency)}`, text: [e.title], go: () => { T.tab = 'expenses'; } });
+  return out;
+}
+
+/** 찾은 곳 둘레 글자 (메모·주소에서 찾았을 때 무엇이 걸렸는지 보이게) */
+function snippet(texts, q) {
+  for (const t of texts.slice(1)) {
+    const s = String(t || '');
+    const flat = norm(s);
+    if (!flat.includes(q)) continue;
+    // 띄어쓰기를 지운 위치 → 원래 글자 위치 (대략)
+    let i = 0, n = 0;
+    const target = flat.indexOf(q);
+    while (i < s.length && n < target) { if (!/\s/.test(s[i])) n++; i++; }
+    const from = Math.max(0, i - 15);
+    return (from > 0 ? '…' : '') + s.slice(from, i + q.length + 25).replace(/\s+/g, ' ') + '…';
+  }
+  return '';
+}
+
+function bindSearch(root) {
+  const input = $('#trip-search', root);
+  const box = $('.tp-search-results', root);
+  if (!input) return;
+  let hits = [];
+  const close = () => { box.classList.add('hidden'); box.innerHTML = ''; };
+  const pick = h => {
+    close();
+    input.value = '';
+    h.go();
+    T.hit = h.id;
+    if (T.tab === 'tickets' && h.label.startsWith('🎫')) { render(); openViewer(h.id); return; }
+    render();
+  };
+  input.addEventListener('input', () => {
+    const q = norm(input.value);
+    if (!q) { close(); return; }
+    hits = searchIndex().filter(h => h.text.some(t => norm(t).includes(q))).slice(0, 30);
+    box.innerHTML = hits.length ? hits.map((h, i) => `<button type="button" class="tp-search-hit" data-i="${i}">
+        <span>${esc(h.label)}</span>${norm(h.text[0]).includes(q) ? '' : `<span class="muted small">${esc(snippet(h.text, q))}</span>`}</button>`).join('')
+      : '<div class="muted small tp-search-none">찾는 게 없어요.</div>';
+    box.classList.remove('hidden');
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && hits.length && !box.classList.contains('hidden')) { e.preventDefault(); pick(hits[0]); }
+    if (e.key === 'Escape') { input.value = ''; close(); input.blur(); }
+  });
+  // 결과를 누르는 동안 입력 칸의 blur 로 목록이 먼저 닫히지 않게 mousedown 에서 고른다
+  box.addEventListener('mousedown', e => {
+    const b = e.target.closest('[data-i]');
+    if (b) { e.preventDefault(); pick(hits[Number(b.dataset.i)]); }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
 }
 
 /** 현지 시각 "13:05" */
@@ -1699,6 +1791,12 @@ function moreDialog() {
 // ───────── 시작 ─────────
 function bindTools() {
   $('#btn-list').addEventListener('click', () => open(null, null));
+  // 컴퓨터: '/' 를 누르면 여행 안 검색 칸으로 (입력 중일 때는 그대로)
+  document.addEventListener('keydown', e => {
+    if (e.key !== '/' || e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+    const input = $('#trip-search');
+    if (input) { e.preventDefault(); input.focus(); }
+  });
   $('#btn-theme').addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
