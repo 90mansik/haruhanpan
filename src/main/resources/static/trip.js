@@ -565,6 +565,12 @@ function renderPlan(root) {
   const pick = $('.tp-pick', root);
   if (pick) pick.addEventListener('toggle', () => { T.pickOpen = pick.open; });
   if (canEdit()) bindDrag(root);
+  // 휴대폰: 칩 줄은 가로 스크롤이라, 다시 그린 뒤 고른 칩이 가운데 오게 (안 하면 맨 앞으로 돌아감)
+  const days = $('.tp-days', root);
+  const picked = $('.chip.on', days);
+  if (picked && days.scrollWidth > days.clientWidth) {
+    days.scrollLeft += picked.getBoundingClientRect().left - days.getBoundingClientRect().left - (days.clientWidth - picked.offsetWidth) / 2;
+  }
 }
 
 const placeById = id => T.data.places.find(p => p.id === id);

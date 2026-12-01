@@ -1151,3 +1151,7 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
   .tp-tabs button { padding: 6px 4px; font-size: 12.5px; white-space: nowrap; }
   .tp-tabs .n { display: none; }
 }
+/* 마우스로 쓰는 화면(웹)은 가로 스크롤을 넘길 방법이 없어 일차 칩을 여러 줄로 감는다. 터치 화면은 가로 스크롤 그대로 */
+@media (hover: hover) and (pointer: fine) {
+  .tp-days { flex-wrap: wrap; overflow-x: visible; }
+}
