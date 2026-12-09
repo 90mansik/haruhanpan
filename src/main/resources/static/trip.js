@@ -21,6 +21,7 @@ const T = {
   wishArea: '',          // 가고 싶은 곳 도시 칩 ('' = 전체)
   wishAll: false,        // 일차 화면 아래 후보: 다른 도시도 보기
   pickOpen: true,        // 일차 화면 아래 후보 펼침
+  visitedOnly: false,    // 일정: 간 곳만 보기
   checkGroup: null,      // 체크리스트 탭에서 들어가 있는 목록 (null = 목록 고르기)
   newGroups: [],         // 방금 만든 (아직 항목 없는) 목록
   ticketCat: 'all',
@@ -637,7 +638,7 @@ function renderPlan(root) {
     <button type="button" class="chip tp-wish-chip ${T.wish ? 'on' : ''}" data-wish title="날을 정하지 않은 후보${canEdit() ? ' · 일정의 장소를 여기 끌어 놓으면 후보로' : ''}">💡 가고 싶은 곳 <span class="n">${wish.length || ''}</span></button>
     ${Array.from({ length: n }, (_, i) => i + 1).map(d =>
     `<button type="button" class="chip ${!T.wish && d === T.day ? 'on' : ''}" data-day="${d}" style="--dc: var(--s${(d - 1) % 8 + 1})">
-      <span class="tp-dot"></span>${dayLabel(d)} <span class="n">${placesOf(d).length || ''}</span></button>`).join('')}</div>`;
+      <span class="tp-dot"></span>${dayLabel(d)} <span class="n">${(T.visitedOnly ? placesOf(d).filter(p => p.visited) : placesOf(d)).length || ''}</span></button>`).join('')}</div>`;
   html += T.wish ? wishPanel(wish) : dayPanel(wish);
   root.innerHTML = html;
   T.focus = null;
@@ -650,6 +651,18 @@ function renderPlan(root) {
   on(root, 'click', '[data-ticket]', (el, e) => { e.stopPropagation(); openViewer(el.dataset.ticket); });
   on(root, 'click', '[data-pick]', el => scheduleDialog(placeById(el.dataset.pick)));
   on(root, 'click', '[data-spend]', (el, e) => { e.stopPropagation(); expenseDialog(null, placeById(el.dataset.spend)); });
+  on(root, 'click', '[data-act=visited-only]', () => {
+    T.visitedOnly = !T.visitedOnly;
+    try { localStorage.setItem('tripVisitedOnly', T.visitedOnly ? '1' : ''); } catch (e) { /* 저장소 차단 */ }
+    render();
+  });
+  on(root, 'click', '[data-visit]', (el, e) => {
+    e.stopPropagation();
+    const p = placeById(el.dataset.visit);
+    if (!p) return;
+    const visited = !p.visited;
+    send('PUT', `${api()}/places/${encodeURIComponent(p.id)}`, placeBody(p, { visited, visitedAt: visited ? new Date().toISOString() : '' })).catch(() => {});
+  });
   on(root, 'click', '.tp-place, .tp-wish-row', (el, e) => {
     if (e.target.closest('a, button, select')) return;
     if (canEdit()) placeDialog(placeById(el.dataset.id));
@@ -669,9 +682,13 @@ const placeById = id => T.data.places.find(p => p.id === id);
 const must = p => p.must ? '<span class="tp-must" title="꼭 가기">⭐</span>' : '';
 
 /** 일차 화면: 그날 장소 + 아래에 가고 싶은 곳(그날 도시 먼저) */
+/** 간 곳만 보기: 간 곳과, 하위 중 간 곳이 있는 상위(점심 같은 칸)만 남긴다 */
+const visitedTree = tree => tree.map(g => ({ p: g.p, subs: g.subs.filter(c => c.visited) })).filter(g => g.p.visited || g.subs.length);
+
 function dayPanel(wish) {
-  const tree = dayTree(T.day);
-  const route = routeUrl(flatDay(T.day));
+  const tree = T.visitedOnly ? visitedTree(dayTree(T.day)) : dayTree(T.day);
+  const route = routeUrl(tree.flatMap(g => [...(T.visitedOnly && !g.p.visited ? [] : [g.p]), ...g.subs]));
+  const visitedCount = placesOf(T.day).filter(p => p.visited).length;
   const dayBudget = flatDay(T.day).reduce((m, p) => { Object.entries(budgetOf(p)).forEach(([c, v]) => addSum(m, c, v)); return m; }, {});
   const daySpent = T.data.expenses.filter(e => e.dayNo === T.day).reduce((m, e) => addSum(m, e.currency, e.amount), {});
   const dayCost = [Object.keys(dayBudget).length ? `예상 ${sumText(dayBudget)}${approxWon(dayBudget) ? ` (${approxWon(dayBudget)})` : ''}` : '',
@@ -681,16 +698,20 @@ function dayPanel(wish) {
       <h2>${dayLabel(T.day)}</h2>
       ${dayCost ? `<span class="muted small tp-day-cost">${dayCost}</span>` : ''}
       <span class="grow"></span>
+      <button type="button" class="chip small tp-visited-chip ${T.visitedOnly ? 'on' : ''}" data-act="visited-only" title="실제로 간 곳만 보기">✓ 간 곳만${visitedCount ? ` <span class="n">${visitedCount}</span>` : ''}</button>
       ${route ? `<a class="btn small" href="${esc(route)}" target="_blank" rel="noopener" title="주소가 있는 장소만 이어서 보여 줍니다">🗺 이 날 동선 구글맵에서 보기</a>` : ''}
-      ${canEdit() ? '<button type="button" class="small" data-act="add-place">＋ 장소</button>' : ''}
+      ${canEdit() && !T.visitedOnly ? '<button type="button" class="small" data-act="add-place">＋ 장소</button>' : ''}
     </div>
     <div class="tp-places" data-day-list="${T.day}">`;
-  if (!tree.length) html += `<div class="empty">이 날 일정이 없어요.${canEdit() ? ' ＋ 장소로 추가하세요.' : ''}</div>`;
+  if (!tree.length) html += T.visitedOnly
+    ? `<div class="empty">이 날 간 곳으로 표시한 곳이 없어요.${canEdit() ? ' 장소의 "✓ 갔어요"를 눌러 표시해요.' : ''}</div>`
+    : `<div class="empty">이 날 일정이 없어요.${canEdit() ? ' ＋ 장소로 추가하세요.' : ''}</div>`;
   const card = (p, i, sub) => {
     const tickets = ticketsOfPlace(p.id);
-    return `<div class="tp-place ${sub ? 'tp-sub' : ''} ${T.focus === p.id ? 'focus' : ''}" data-id="${esc(p.id)}" ${canEdit() && !sub ? 'draggable="true"' : ''}>
+    const ctx = T.visitedOnly && !p.visited; // 간 곳만 보기에서 하위만 간 상위 칸 (자리만 보여 줌)
+    return `<div class="tp-place ${sub ? 'tp-sub' : ''} ${p.visited ? 'visited' : ''} ${ctx ? 'tp-ctx' : ''} ${T.focus === p.id ? 'focus' : ''}" data-id="${esc(p.id)}" ${canEdit() && !sub && !T.visitedOnly ? 'draggable="true"' : ''}>
       ${sub ? '<span class="tp-sub-mark" aria-hidden="true">↳</span>'
-        : `${canEdit() ? '<span class="tp-grip" title="끌어서 순서 바꾸기 · 다른 일차 칩에 놓으면 그 날로 (하위 일정도 함께)" aria-hidden="true">⠿</span>' : ''}
+        : `${canEdit() && !T.visitedOnly ? '<span class="tp-grip" title="끌어서 순서 바꾸기 · 다른 일차 칩에 놓으면 그 날로 (하위 일정도 함께)" aria-hidden="true">⠿</span>' : ''}
       <span class="tp-num" style="--c: ${PLACE_COLOR[p.category] || PLACE_COLOR.etc}">${i + 1}</span>`}
       <div class="tp-body">
         <div class="tp-name">${p.time ? `<span class="tp-time">${esc(p.time)}</span>` : ''}${must(p)}<b>${esc(p.name)}</b>
@@ -703,6 +724,9 @@ function dayPanel(wish) {
           <a href="${esc(dirUrl(p))}" target="_blank" rel="noopener">길찾기</a>
           ${tickets.map(k => `<button type="button" class="tp-tk" data-ticket="${esc(k.id)}">🎫 ${esc(k.title)}</button>`).join('')}
           ${canEdit() && !T.offline ? `<button type="button" class="tp-tk" data-spend="${esc(p.id)}" title="이 일정에서 쓴 돈을 경비로">💴 경비</button>` : ''}
+          ${canEdit() && !T.offline ? `<button type="button" class="tp-tk tp-visit ${p.visited ? 'on' : ''}" data-visit="${esc(p.id)}"
+            title="${p.visited ? '간 곳 표시 지우기' : '실제로 간 곳으로 표시'}">${p.visited ? '✓ 갔어요' : '○ 갔어요'}</button>` : p.visited ? '<span class="tp-visit on">✓ 갔어요</span>' : ''}
+          ${p.visited && p.visitedAt ? `<span class="muted small">${fmtTime(p.visitedAt)}</span>` : ''}
         </div>
       </div>
     </div>`;
@@ -713,8 +737,8 @@ function dayPanel(wish) {
       html += `<div class="tp-move small muted">${MOVE[p.moveMode] || '➜'}${p.moveMinutes ? ` ${p.moveMinutes}분` : ''}${p.moveMemo ? ` · ${esc(p.moveMemo)}` : ''}</div>`;
     }
   });
-  html += `</div>${canEdit() && tree.length > 1 ? '<div class="muted small tp-hint">⠿ 를 끌어 순서를 바꾸고, 위의 일차 칩에 놓으면 그 날로 옮겨요. 휴대폰은 장소를 눌러 일차·순서를 바꿔요.</div>' : ''}`;
-  if (wish.length) {
+  html += `</div>${canEdit() && tree.length > 1 && !T.visitedOnly ? '<div class="muted small tp-hint">⠿ 를 끌어 순서를 바꾸고, 위의 일차 칩에 놓으면 그 날로 옮겨요. 휴대폰은 장소를 눌러 일차·순서를 바꿔요.</div>' : ''}`;
+  if (wish.length && !T.visitedOnly) {
     // 그날 도시의 후보를 먼저. 그 도시 후보가 없으면 전부
     const area = dayArea(T.day);
     const near = area ? wish.filter(p => p.area === area) : [];
@@ -786,6 +810,7 @@ const placeBody = (p, over = {}) => ({
   dayNo: p.dayNo, sort: p.sort, time: p.time, name: p.name, category: p.category, address: p.address, memo: p.memo,
   moveMode: p.moveMode, moveMinutes: p.moveMinutes, moveMemo: p.moveMemo, placeId: p.placeId || '', lat: p.lat ?? null, lng: p.lng ?? null,
   area: p.area || '', must: !!p.must, parentRef: p.parentRef || '', budget: p.budget || null, budgetCurrency: p.budgetCurrency || '',
+  visited: !!p.visited, visitedAt: p.visitedAt || '',
   version: p.version, ...over,
 });
 /** 장소를 day 끝으로 (day 가 null 이면 다시 가고 싶은 곳으로, 하위 일정이었으면 하위에서 빠짐) */
@@ -1790,6 +1815,7 @@ function moreDialog() {
 
 // ───────── 시작 ─────────
 function bindTools() {
+  try { T.visitedOnly = localStorage.getItem('tripVisitedOnly') === '1'; } catch (e) { /* 저장소 차단 */ }
   $('#btn-list').addEventListener('click', () => open(null, null));
   // 컴퓨터: '/' 를 누르면 여행 안 검색 칸으로 (입력 중일 때는 그대로)
   document.addEventListener('keydown', e => {

@@ -338,6 +338,11 @@ public class TripService {
 		String budgetCurrency = text(body.get("budgetCurrency"));
 		c.put("budget", budget == 0 ? null : budget);
 		c.put("budgetCurrency", budget == 0 || budgetCurrency.isEmpty() ? "" : currency(budgetCurrency));
+		// 갔어요: 일정(일차 있음)만. 표시한 시각은 화면이 보낸 값(없으면 지금)
+		boolean visited = c.get("dayNo") != null && Boolean.TRUE.equals(body.get("visited"));
+		String visitedAt = text(body.get("visitedAt"));
+		c.put("visited", visited);
+		c.put("visitedAt", !visited ? "" : visitedAt.isEmpty() || visitedAt.length() > 40 ? Instant.now().toString() : visitedAt);
 		return c;
 	}
 

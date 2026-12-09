@@ -1185,3 +1185,9 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
 .app-menu-item.on { color: var(--muted); cursor: default; }
 .app-menu-item.on:hover { background: transparent; }
 .app-here { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--muted); }
+/* 하루여행 · 간 곳 표시 */
+.tp-place.visited { border-color: var(--ok); box-shadow: inset 3px 0 0 var(--ok); }
+.tp-visit.on { color: var(--ok); border-color: var(--ok); font-weight: 700; }
+span.tp-visit.on { font-size: 12px; }
+.tp-place.tp-ctx { opacity: .6; }
+.tp-visited-chip.on { background: var(--ok); border-color: var(--ok); color: #fff; }

@@ -25,7 +25,7 @@ enum TripPart {
 			text("memo"), text("address"), text("placeId", "place_id"), dec("lat"), dec("lng"),
 			text("moveMode", "move_mode"), num("moveMinutes", "move_minutes"), text("moveMemo", "move_memo"),
 			text("area"), bool("must"), text("parentRef", "parent_ref"),
-			num("budget"), text("budgetCurrency", "budget_currency")),
+			num("budget"), text("budgetCurrency", "budget_currency"), bool("visited"), text("visitedAt", "visited_at")),
 
 	TICKETS("tickets", "trip_tickets", "sort_no, created_at, id",
 			list("fileIds", "file_ids"), text("category"), text("title"), text("memo"), num("dayNo", "day_no"),

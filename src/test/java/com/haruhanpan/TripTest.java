@@ -265,6 +265,20 @@ class TripTest {
 	}
 
 	@Test
+	void 간_곳_표시() throws Exception {
+		part("haru", "places", "a", "{\"dayNo\":1,\"name\":\"센소지\",\"visited\":true}").andExpect(status().isOk());
+		part("haru", "places", "w", "{\"name\":\"후보\",\"visited\":true}").andExpect(status().isOk()); // 가고 싶은 곳은 표시 안 됨
+		JsonNode places = trip("haru").get("places");
+		assertThat(find(places, "a").get("visited").asBoolean()).isTrue();
+		assertThat(find(places, "a").get("visitedAt").asString()).isNotEmpty();
+		assertThat(find(places, "w").get("visited").asBoolean()).isFalse();
+		part("kim", "places", "a", "{\"dayNo\":1,\"name\":\"센소지\",\"visited\":false,\"version\":1}").andExpect(status().isOk());
+		JsonNode a = find(trip("haru").get("places"), "a");
+		assertThat(a.get("visited").asBoolean()).isFalse();
+		assertThat(a.get("visitedAt").asString()).isEmpty();
+	}
+
+	@Test
 	void 메모() throws Exception {
 		String body = "픽업 콜센터 +34 93 047 7712\\n" + "가".repeat(5000); // 긴 글 (CLOB)
 		part("haru", "notes", "n1", "{\"title\":\"비상 연락처\",\"body\":\"" + body + "\",\"pinned\":true}").andExpect(status().isOk());
