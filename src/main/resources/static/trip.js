@@ -1264,7 +1264,7 @@ function drawViewer() {
     </div>
     <div class="tp-v-stage">
       <button type="button" class="icon tp-v-nav" data-v="prev" ${V.i === 0 ? 'disabled' : ''} aria-label="이전">‹</button>
-      <div class="tp-v-img"><img src="${fileUrl(fid)}" alt="${esc(k.title)}"></div>
+      <div class="tp-v-img"><img src="${fileUrl(fid)}" alt="${esc(k.title)}" draggable="false"></div>
       <button type="button" class="icon tp-v-nav" data-v="next" ${V.i >= V.pages.length - 1 ? 'disabled' : ''} aria-label="다음">›</button>
     </div>
     <div class="tp-v-acts">
@@ -1300,18 +1300,100 @@ function drawViewer() {
     if (e.key === 'ArrowLeft' && V.i > 0) { V.i--; drawViewer(); }
     if (e.key === 'ArrowRight' && V.i < V.pages.length - 1) { V.i++; drawViewer(); }
   };
-  // 휴대폰: 옆으로 밀어 넘기기
-  let x0 = null;
-  const stage = $('.tp-v-stage', dlg);
-  stage.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
-  stage.addEventListener('touchend', e => {
-    if (x0 == null) return;
-    const dx = e.changedTouches[0].clientX - x0;
-    x0 = null;
-    if (Math.abs(dx) < 50) return;
+  zoomable(img, dx => {
     if (dx < 0 && V.i < V.pages.length - 1) { V.i++; drawViewer(); }
     if (dx > 0 && V.i > 0) { V.i--; drawViewer(); }
   });
+}
+
+/**
+ * 크게 보기 이미지 확대: 두 손가락 벌리기·두 번 탭·휠로 키우고, 키운 동안은 한 손가락으로 끌어 옮긴다.
+ * 옆으로 밀어 넘기기는 원래 크기일 때 한 손가락으로만 — 확대해서 보다가 다음 장으로 넘어가지 않게.
+ * (브라우저 확대 대신 직접 처리: 그쪽은 끌기와 넘기기를 구분할 수 없다)
+ */
+function zoomable(img, onSwipe) {
+  const box = img.parentElement;
+  const MAX = 5;
+  let s = 1, tx = 0, ty = 0;
+  const pts = new Map();
+  let pinch = null, start = null, multi = false, lastTap = 0;
+
+  const apply = () => {
+    // 이미지가 화면 밖으로 다 빠져나가지 않게 옮길 수 있는 만큼만
+    const mx = Math.max(0, (img.offsetWidth * s - box.clientWidth) / 2);
+    const my = Math.max(0, (img.offsetHeight * s - box.clientHeight) / 2);
+    tx = Math.min(mx, Math.max(-mx, tx));
+    ty = Math.min(my, Math.max(-my, ty));
+    img.style.transform = s === 1 ? '' : `translate(${tx}px, ${ty}px) scale(${s})`;
+    box.classList.toggle('zoomed', s > 1);
+  };
+  // 화면의 (cx, cy) 점이 그대로 손가락·커서 아래 있도록 배율을 바꾼다
+  const zoomAt = (ns, cx, cy, base = { s, tx, ty }) => {
+    if (!img.isConnected) return;
+    ns = Math.min(MAX, Math.max(1, ns));
+    const r = box.getBoundingClientRect();
+    const ox = cx - (r.left + r.width / 2), oy = cy - (r.top + r.height / 2);
+    tx = ox - (ox - base.tx) * ns / base.s;
+    ty = oy - (oy - base.ty) * ns / base.s;
+    s = ns;
+    if (s === 1) { tx = 0; ty = 0; }
+    apply();
+  };
+  const startPinch = () => {
+    const [a, b] = [...pts.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s, tx, ty };
+  };
+
+  box.addEventListener('pointerdown', e => {
+    // PDF 로 바뀐 장은 확대 없이 넘기기만 (링크가 눌리도록 잡아 두지 않는다)
+    if (img.isConnected) box.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { start = { x: e.clientX, y: e.clientY, t: Date.now() }; multi = false; }
+    if (pts.size === 2) { multi = true; startPinch(); }
+  });
+  box.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    const prev = { ...p };
+    p.x = e.clientX; p.y = e.clientY;
+    if (pts.size >= 2 && pinch) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      zoomAt(pinch.s * d / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2, pinch);
+      // 두 손가락을 같이 움직이면 옮기기도 같이
+      tx += (p.x - prev.x) / 2; ty += (p.y - prev.y) / 2;
+      pinch = { d, s, tx, ty };
+      apply();
+    } else if (pts.size === 1 && s > 1) {
+      tx += p.x - prev.x; ty += p.y - prev.y;
+      apply();
+    }
+  });
+  const up = e => {
+    if (!pts.delete(e.pointerId)) return;
+    if (pts.size === 2) startPinch();
+    if (pts.size === 1) pinch = null;
+    if (pts.size > 0 || !start) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    const moved = Math.hypot(dx, dy);
+    if (s < 1.05) { s = 1; apply(); }
+    if (multi || e.type === 'pointercancel') { start = null; return; }
+    if (moved < 10 && Date.now() - start.t < 300) {
+      // 두 번 탭: 그 자리를 2.5배로, 키운 상태면 원래대로
+      if (Date.now() - lastTap < 300) { zoomAt(s > 1 ? 1 : 2.5, e.clientX, e.clientY); lastTap = 0; }
+      else lastTap = Date.now();
+    } else if (s === 1 && Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      onSwipe(dx);
+    }
+    start = null;
+  };
+  box.addEventListener('pointerup', up);
+  box.addEventListener('pointercancel', up);
+  box.addEventListener('wheel', e => {
+    if (!img.isConnected) return;
+    e.preventDefault();
+    zoomAt(s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), e.clientX, e.clientY);
+  }, { passive: false });
 }
 /** 크게 보기에서 지금 장을 돌려 티켓에 바로 저장하고, 같은 장을 다시 보여 준다 */
 async function rotateInViewer(dir) {
