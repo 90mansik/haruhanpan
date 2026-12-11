@@ -652,7 +652,7 @@ function renderPlan(root) {
   on(root, 'click', '[data-act=add-place]', () => placeDialog(null));
   on(root, 'click', '[data-ticket]', (el, e) => { e.stopPropagation(); openViewer(el.dataset.ticket); });
   on(root, 'click', '[data-pick]', el => scheduleDialog(placeById(el.dataset.pick)));
-  on(root, 'click', '[data-spend]', (el, e) => { e.stopPropagation(); expenseDialog(null, placeById(el.dataset.spend)); });
+  on(root, 'click', '[data-spend]', (el, e) => { e.stopPropagation(); placeExpenses(placeById(el.dataset.spend)); });
   on(root, 'click', '[data-act=visited-only]', () => {
     T.visitedOnly = !T.visitedOnly;
     try { localStorage.setItem('tripVisitedOnly', T.visitedOnly ? '1' : ''); } catch (e) { /* 저장소 차단 */ }
@@ -1687,7 +1687,32 @@ function renderExpenses(root) {
   on(root, 'click', '.tp-exp', el => expenseDialog(T.data.expenses.find(e => e.id === el.dataset.id)));
 }
 
-/** 경비 1건. place 를 주면(일정의 "💴 경비") 그 일정의 이름·일차·분류·예상 금액을 미리 채우고 연결한다 */
+/** 일정 카드의 "💴 경비": 이 일정에서 쓴 경비가 없으면 새로, 1건이면 그것을 고치고, 여러 건이면 고른다 (누를 때마다 새로 생기지 않게) */
+function placeExpenses(place) {
+  const linked = T.data.expenses.filter(e => e.placeRef === place.id);
+  if (linked.length <= 1) { expenseDialog(linked[0] || null, place); return; }
+  const dlg = $('#dlg');
+  dlg.innerHTML = `<form method="dialog" autocomplete="off">
+    <h3>${esc(place.name)} · 경비 ${linked.length}건</h3>
+    <div>${linked.map(e => `<button type="button" class="tp-exp" data-id="${esc(e.id)}">
+      <span class="tp-exp-main"><b>${esc(e.title)}</b><span class="muted small">${PAY[e.pay] ? PAY[e.pay] + ' · ' : ''}${EXP_CAT[e.category] || '기타'} · ${esc(userName(e.paidBy))} 냄</span></span>
+      <span class="tp-amt">${money(e.amount, e.currency)}</span></button>`).join('')}</div>
+    <div class="dlg-acts">
+      <span class="grow"></span>
+      <button type="button" class="ghost" data-act="cancel">닫기</button>
+      <button type="button" data-act="new">＋ 새 경비</button>
+    </div>
+  </form>`;
+  const form = $('form', dlg);
+  on(form, 'click', '.tp-exp', el => expenseDialog(linked.find(e => e.id === el.dataset.id), place));
+  on(form, 'click', '[data-act]', el => { if (el.dataset.act === 'cancel') dlg.close(); else expenseDialog(null, place); });
+  if (!dlg.open) dlg.showModal();
+}
+
+/**
+ * 경비 1건. place 를 주면(일정의 "💴 경비") 새 경비는 그 일정의 이름·일차·분류·예상 금액을 미리 채우고 연결하고,
+ * 고치는 경비에는 "＋ 하나 더" 를 단다
+ */
 function expenseDialog(e, place) {
   const isNew = !e;
   const t = trip();
@@ -1726,6 +1751,7 @@ function expenseDialog(e, place) {
     <div class="dlg-acts">
       ${isNew || ro ? '' : '<button type="button" class="danger" data-act="del">삭제</button>'}
       <span class="grow"></span>
+      ${place && !isNew && !ro ? '<button type="button" class="ghost" data-act="more">＋ 하나 더</button>' : ''}
       <button type="button" class="ghost" data-act="cancel">${ro ? '닫기' : '취소'}</button>
       ${ro ? '' : '<button type="submit">저장</button>'}
     </div>
@@ -1757,12 +1783,13 @@ function expenseDialog(e, place) {
   });
   on(form, 'click', '[data-act]', async el => {
     if (el.dataset.act === 'cancel') dlg.close();
+    if (el.dataset.act === 'more') expenseDialog(null, place);
     if (el.dataset.act === 'del' && confirm(`"${e.title}" 경비를 지울까요?`)) {
       dlg.close();
       await send('DELETE', `${api()}/expenses/${encodeURIComponent(e.id)}`).catch(() => {});
     }
   });
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
   if (isNew) f.title.focus();
 }
 
