@@ -1131,6 +1131,8 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
 .tp-cost .spent { color: var(--text); font-weight: 600; }
 .tp-day-cost { align-self: center; font-variant-numeric: tabular-nums; }
 .tp-plan-total { margin-top: 6px; }
+.tp-pay-sums { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
+.tp-pay button { padding: 6px 14px; font-size: 14px; }
 /* 하루여행 · 체크리스트 목록 카드 */
 .tp-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
 .tp-group-card {

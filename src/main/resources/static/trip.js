@@ -38,6 +38,8 @@ const PLACE_COLOR = { sight: 'var(--s1)', food: 'var(--s2)', shop: 'var(--s3)', 
 const MOVE = { walk: '🚶 도보', transit: '🚇 대중교통', car: '🚗 차', taxi: '🚕 택시', flight: '✈️ 비행기', etc: '➜ 이동' };
 const TICKET_CAT = { flight: '항공', stay: '숙소', transit: '교통', entry: '입장권', etc: '기타' };
 const EXP_CAT = { food: '식사', transit: '교통', stay: '숙소', sight: '관광', shop: '쇼핑', etc: '기타' };
+/** 경비 결제 수단 (비우면 안 정함) */
+const PAY = { cash: '💵 현금', card: '💳 카드' };
 const CURRENCIES = { KRW: '원', JPY: '엔', USD: '달러', EUR: '유로', CNY: '위안', TWD: '대만 달러', HKD: '홍콩 달러', THB: '바트',
   VND: '동', PHP: '페소', SGD: '싱가포르 달러', MYR: '링깃', IDR: '루피아', GBP: '파운드', AUD: '호주 달러', CAD: '캐나다 달러',
   CHF: '스위스 프랑', NZD: '뉴질랜드 달러' };
@@ -1653,7 +1655,7 @@ function renderExpenses(root) {
       ${list.length ? [...groups.entries()].map(([d, es]) => `<h3 class="tp-group">${d ? dayLabel(d) : '날짜 없음'}</h3>
         ${es.map(e => `<button type="button" class="tp-exp" data-id="${esc(e.id)}">
           <span class="tp-exp-main"><b>${esc(e.title)}</b>
-            <span class="muted small">${EXP_CAT[e.category] || '기타'} · ${esc(userName(e.paidBy))} 냄${many ? ' · ' + esc(splitText(e)) : ''}
+            <span class="muted small">${PAY[e.pay] ? PAY[e.pay] + ' · ' : ''}${EXP_CAT[e.category] || '기타'} · ${esc(userName(e.paidBy))} 냄${many ? ' · ' + esc(splitText(e)) : ''}
               ${e.ticketRef ? ' · 🎫' : ''}${e.placeRef && placeName(e.placeRef) ? ' · 📍 ' + esc(placeName(e.placeRef)) : ''}${e.ledgerRef ? ' · <span class="tp-sent">가계부에 보냄</span>' : ''}</span></span>
           <span class="tp-amt">${money(e.amount, e.currency)}${e.currency !== 'KRW' && rateOf(e) ? `<span class="muted small">≈ ${won(Math.round(e.amount / 10 ** digitsOf(e.currency) * rateOf(e)))}</span>` : ''}</span>
         </button>`).join('')}`).join('') : '<div class="empty">아직 기록한 경비가 없어요.</div>'}
@@ -1667,6 +1669,14 @@ function renderExpenses(root) {
           return Object.keys(plan).length ? `<div class="small tp-plan-total">일정 예상 합계 <b>${sumText(plan)}</b>${approxWon(plan) ? ` · ${approxWon(plan)}` : ''}</div>` : '';
         })()}
         <div class="muted small">원화로 바꾼 합계${s.unconverted ? ` · 환율 없는 ${s.unconverted}건 빠짐` : ''}${t.currency !== 'KRW' ? ` · ${unitLabel(t.currency)} = ${t.rateToKrw ? won(Math.round(t.rateToKrw * (PER100.has(t.currency) ? 100 : 1) * 100) / 100) : '환율 없음'}` : ''}</div>
+        ${(() => {
+          // 결제 수단별 (하나라도 적었을 때만): 💵 현금 ¥12,000 · 약 108,600원
+          if (!list.some(e => PAY[e.pay])) return '';
+          return `<div class="tp-pay-sums">${[...Object.keys(PAY), ''].map(k => {
+            const sums = list.filter(e => (PAY[e.pay] ? e.pay : '') === k).reduce((m, e) => addSum(m, e.currency, e.amount), {});
+            return Object.keys(sums).length ? `<div class="small"><span>${PAY[k] || '안 정함'}</span> <b>${sumText(sums)}</b>${approxWon(sums) ? ` <span class="muted">· ${approxWon(sums)}</span>` : ''}</div>` : '';
+          }).join('')}</div>`;
+        })()}
       </section>
       ${s.byCurrency.length ? `<section class="panel"><h2>${many ? '정산' : '통화별'}</h2>${settle}
         ${many ? '<div class="muted small tp-hint">통화마다 따로 정산해요. 가장 적은 횟수에 가깝게 주고받도록 짝지었어요.</div>' : ''}</section>` : ''}
@@ -1684,7 +1694,7 @@ function expenseDialog(e, place) {
   e = e || { id: 'e' + uid(), title: place ? place.name : '', amount: place && place.budget ? place.budget : 0,
     currency: place && place.budget && place.budgetCurrency ? place.budgetCurrency : t.currency, rateToKrw: null,
     dayNo: place ? place.dayNo : T.day || null, category: place ? EXP_OF_PLACE[place.category] || 'etc' : 'food',
-    paidBy: T.me.id, splitWith: [], ticketRef: '', placeRef: place ? place.id : '' };
+    paidBy: T.me.id, splitWith: [], ticketRef: '', placeRef: place ? place.id : '', pay: lastPay() };
   const ro = !canEdit();
   const dis = ro ? 'disabled' : '';
   const dlg = $('#dlg');
@@ -1701,6 +1711,8 @@ function expenseDialog(e, place) {
       <label class="field"><span>통화</span><select name="currency" ${dis}>${options(CURRENCIES, e.currency)}</select></label>
       <label class="field"><span>일차</span><select name="dayNo" ${dis}>${dayOptions(e.dayNo, '(날짜 없음)')}</select></label>
       <label class="field"><span>분류</span><select name="category" ${dis}>${options(EXP_CAT, e.category)}</select></label>
+      <div class="field full"><span>결제</span><div class="seg tp-pay" role="group">${Object.entries({ ...PAY, '': '안 정함' }).map(([k, label]) =>
+        `<button type="button" data-pay="${k}" class="${(PAY[e.pay] ? e.pay : '') === k ? 'on' : ''}" ${dis}>${label}</button>`).join('')}</div></div>
       <label class="field full tp-rate"><span>환율 (비우면 여행 환율)</span>
         <span class="row"><span class="muted small" data-unit></span> = <input type="text" name="rate" inputmode="decimal" ${dis}
           value="${e.rateToKrw ? +(e.rateToKrw * (PER100.has(e.currency) ? 100 : 1)).toFixed(4) : ''}" placeholder="${t.rateToKrw && t.currency === e.currency ? +(t.rateToKrw * (PER100.has(t.currency) ? 100 : 1)).toFixed(4) : ''}"> 원</span></label>
@@ -1723,6 +1735,8 @@ function expenseDialog(e, place) {
   const syncUnit = () => { $('[data-unit]', form).textContent = unitLabel(f.currency.value); $('.tp-rate', form).classList.toggle('hidden', f.currency.value === 'KRW'); };
   syncUnit();
   f.currency.addEventListener('change', syncUnit);
+  let pay = PAY[e.pay] ? e.pay : '';
+  on(form, 'click', '[data-pay]', el => { pay = el.dataset.pay; form.querySelectorAll('[data-pay]').forEach(b => b.classList.toggle('on', b === el)); });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     if (ro) return;
@@ -1736,7 +1750,8 @@ function expenseDialog(e, place) {
     const body = { title: f.title.value.trim(), amount, currency: cur, category: f.category.value, dayNo: f.dayNo.value ? Number(f.dayNo.value) : null,
       rateToKrw: cur !== 'KRW' && rate > 0 ? rate / (PER100.has(cur) ? 100 : 1) : null,
       paidBy: f.paidBy ? f.paidBy.value : e.paidBy, splitWith: checked.length === ms.length ? [] : checked,
-      ticketRef: f.ticketRef ? f.ticketRef.value : e.ticketRef, placeRef: f.placeRef ? f.placeRef.value : e.placeRef || '', version: e.version };
+      ticketRef: f.ticketRef ? f.ticketRef.value : e.ticketRef, placeRef: f.placeRef ? f.placeRef.value : e.placeRef || '', pay, version: e.version };
+    try { localStorage.setItem('tripPay', pay); } catch (err) { /* 무시 */ }
     dlg.close();
     await send('PUT', `${api()}/expenses/${encodeURIComponent(e.id)}`, body).catch(() => {});
   });
@@ -1749,6 +1764,11 @@ function expenseDialog(e, place) {
   });
   dlg.showModal();
   if (isNew) f.title.focus();
+}
+
+/** 새 경비의 결제 수단: 이 기기에서 마지막으로 고른 것 */
+function lastPay() {
+  try { const v = localStorage.getItem('tripPay'); return PAY[v] ? v : ''; } catch (e) { return ''; }
 }
 
 /** 경비를 하루가계부(변동지출)로 보내기: 가계부 공간, 내 몫/전체, 대분류, 보낼 경비 */

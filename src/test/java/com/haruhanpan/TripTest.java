@@ -279,6 +279,19 @@ class TripTest {
 	}
 
 	@Test
+	void 경비의_결제_수단() throws Exception {
+		part("haru", "expenses", "c", "{\"title\":\"타코\",\"amount\":500,\"pay\":\"cash\"}").andExpect(status().isOk());
+		part("haru", "expenses", "k", "{\"title\":\"호텔\",\"amount\":20000,\"pay\":\"card\"}").andExpect(status().isOk());
+		part("haru", "expenses", "x", "{\"title\":\"모름\",\"amount\":100,\"pay\":\"bitcoin\"}").andExpect(status().isOk()); // 모르는 값은 안 정함
+		JsonNode expenses = trip("haru").get("expenses");
+		assertThat(find(expenses, "c").get("pay").asString()).isEqualTo("cash");
+		assertThat(find(expenses, "k").get("pay").asString()).isEqualTo("card");
+		assertThat(find(expenses, "x").get("pay").asString()).isEmpty();
+		part("haru", "expenses", "c", "{\"title\":\"타코\",\"amount\":500,\"version\":1}").andExpect(status().isOk());
+		assertThat(find(trip("haru").get("expenses"), "c").get("pay").asString()).isEmpty();
+	}
+
+	@Test
 	void 메모() throws Exception {
 		String body = "픽업 콜센터 +34 93 047 7712\\n" + "가".repeat(5000); // 긴 글 (CLOB)
 		part("haru", "notes", "n1", "{\"title\":\"비상 연락처\",\"body\":\"" + body + "\",\"pinned\":true}").andExpect(status().isOk());

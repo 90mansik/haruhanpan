@@ -49,6 +49,7 @@ public class TripService {
 	private static final Set<String> MOVE_MODES = Set.of("walk", "transit", "car", "taxi", "flight", "etc");
 	private static final Set<String> TICKET_CATEGORIES = Set.of("flight", "stay", "transit", "entry", "etc");
 	private static final Set<String> EXPENSE_CATEGORIES = Set.of("food", "transit", "stay", "sight", "shop", "etc");
+	private static final Set<String> PAY_METHODS = Set.of("cash", "card");
 
 	private final TripRepository trips;
 	private final SpaceService spaces;
@@ -436,6 +437,7 @@ public class TripService {
 		c.put("splitWith", split);
 		c.put("ticketRef", ticketRef);
 		c.put("placeRef", placeRef);
+		c.put("pay", oneOf(body.get("pay"), PAY_METHODS, "")); // 비우면 안 정함
 		return c;
 	}
 
