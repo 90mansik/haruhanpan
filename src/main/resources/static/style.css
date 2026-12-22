@@ -1072,7 +1072,8 @@ dialog.tp-viewer.bright { background: #fff; color: #000; }
   .tp-grip { display: none; }
   .tp-tickets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tp-thumb { height: 110px; }
-  .tp-v-nav { display: none; }
+  .tp-v-stage { padding: 0 2px; gap: 0; }
+  .tp-v-nav { font-size: 34px !important; padding: 0 4px; }
 }
 
 /* 하루여행 · 가고 싶은 곳 (일차 없는 후보) */

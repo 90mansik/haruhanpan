@@ -1302,18 +1302,15 @@ function drawViewer() {
     if (e.key === 'ArrowLeft' && V.i > 0) { V.i--; drawViewer(); }
     if (e.key === 'ArrowRight' && V.i < V.pages.length - 1) { V.i++; drawViewer(); }
   };
-  zoomable(img, dx => {
-    if (dx < 0 && V.i < V.pages.length - 1) { V.i++; drawViewer(); }
-    if (dx > 0 && V.i > 0) { V.i--; drawViewer(); }
-  });
+  zoomable(img);
 }
 
 /**
  * 크게 보기 이미지 확대: 두 손가락 벌리기·두 번 탭·휠로 키우고, 키운 동안은 한 손가락으로 끌어 옮긴다.
- * 옆으로 밀어 넘기기는 원래 크기일 때 한 손가락으로만 — 확대해서 보다가 다음 장으로 넘어가지 않게.
- * (브라우저 확대 대신 직접 처리: 그쪽은 끌기와 넘기기를 구분할 수 없다)
+ * 장 넘기기는 ‹ › 버튼·화살표 키로만 — 밀어서 넘기기는 확대해서 보다가 자꾸 다음 장으로 넘어가 뺐다.
+ * (브라우저 확대 대신 직접 처리: 그쪽은 확대한 채 끌다가 화면 밖으로 밀려 나간다)
  */
-function zoomable(img, onSwipe) {
+function zoomable(img) {
   const box = img.parentElement;
   const MAX = 5;
   let s = 1, tx = 0, ty = 0;
@@ -1347,7 +1344,7 @@ function zoomable(img, onSwipe) {
   };
 
   box.addEventListener('pointerdown', e => {
-    // PDF 로 바뀐 장은 확대 없이 넘기기만 (링크가 눌리도록 잡아 두지 않는다)
+    // PDF 로 바뀐 장은 확대하지 않는다 (링크가 눌리도록 잡아 두지 않는다)
     if (img.isConnected) box.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 1) { start = { x: e.clientX, y: e.clientY, t: Date.now() }; multi = false; }
@@ -1376,16 +1373,13 @@ function zoomable(img, onSwipe) {
     if (pts.size === 2) startPinch();
     if (pts.size === 1) pinch = null;
     if (pts.size > 0 || !start) return;
-    const dx = e.clientX - start.x, dy = e.clientY - start.y;
-    const moved = Math.hypot(dx, dy);
+    const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
     if (s < 1.05) { s = 1; apply(); }
     if (multi || e.type === 'pointercancel') { start = null; return; }
     if (moved < 10 && Date.now() - start.t < 300) {
       // 두 번 탭: 그 자리를 2.5배로, 키운 상태면 원래대로
       if (Date.now() - lastTap < 300) { zoomAt(s > 1 ? 1 : 2.5, e.clientX, e.clientY); lastTap = 0; }
       else lastTap = Date.now();
-    } else if (s === 1 && Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      onSwipe(dx);
     }
     start = null;
   };
