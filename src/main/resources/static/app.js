@@ -417,7 +417,7 @@ function sortTodos(list) {
 function newTodo(fields) {
   const t = {
     id: uid(), spaceId: UI.space, version: 0, title: '', due: '', priority: 'mid', tag: '', memo: '', assignee: '',
-    done: false, doneAt: '', createdAt: nowIso(), status: 'todo', rank: 0, repeat: '', ...fields,
+    done: false, doneAt: '', createdAt: nowIso(), status: 'todo', rank: 0, repeat: '', pomos: 0, ...fields,
   };
   if (t.repeat && !t.due) t.due = today(); // 반복은 마감일 기준이라 없으면 오늘부터
   const st = t.status;
@@ -445,10 +445,11 @@ function todoRow(t, { showSpace = false } = {}) {
     <span class="pri ${esc(t.priority)}" title="우선순위 ${PRI[t.priority] || '-'}"></span>
     <div class="main" data-act="edit">
       <div class="title">${esc(t.title)} ${t.status === 'doing' ? '<span class="badge doing">진행중</span>' : ''}</div>
-      <div class="meta">${showSpace ? mixedTag(t.spaceId) : ''}${t.tag ? `<span class="tag">${esc(t.tag)}</span>` : ''}${dueLabel(t)}${repeatLabel(t)}${t.memo ? '<span class="muted small">📝</span>' : ''}</div>
+      <div class="meta">${showSpace ? mixedTag(t.spaceId) : ''}${t.tag ? `<span class="tag">${esc(t.tag)}</span>` : ''}${dueLabel(t)}${repeatLabel(t)}${t.memo ? '<span class="muted small">📝</span>' : ''}${pomoLabel(t)}</div>
     </div>
     ${isTeam(t.spaceId) ? avatar(t.assignee) : ''}
     ${editable ? `<div class="acts">
+      ${t.done ? '' : `<button class="icon" data-pomo="start" data-todo="${esc(t.id)}" title="이 일로 뽀모도로 시작">🍅</button>`}
       <button class="icon" data-act="edit" title="수정">수정</button>
       <button class="icon" data-act="del" title="삭제">삭제</button>
     </div>` : ''}
@@ -724,6 +725,7 @@ function renderTopbar() {
     + `<button type="button" id="bb-more" class="${MOBILE_TABS.includes(tab) ? '' : 'on'}"><svg class="sn-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>더보기</span></button>`;
   // 위쪽 바 제목에도 메뉴와 같은 아이콘을 붙인다
   $('#page-title').innerHTML = `<span class="pt-ic">${navIcon(tab)}</span>${esc((TABS.find(t => t[0] === tab) || [])[1] || '')}`;
+  pomoPaint();
   // 보기 공간: 내 공간 / 팀 하나. 팀을 고르면 옆의 "내 공간도 같이" 체크로 내 공간 + 팀을 같이 본다
   const sel = $('#space-sel');
   const personal = spaceById(personalId());
@@ -928,6 +930,7 @@ function renderHome(root) {
     <div class="panel stat warn link" data-go="todo" data-filter="today"><div class="label">오늘 마감</div><div class="value">${dueToday.length}</div></div>
     <div class="panel stat link" data-go="board"><div class="label">미완료 · 진행중 → 보드</div><div class="value">${open.length} <small>· ${doing.length}</small></div></div>
     <div class="panel stat link" data-go="routine"><div class="label">오늘 루틴</div><div class="value">${routinesDone}<small> / ${todayRoutines.length}</small></div><div class="bar"><i style="width:${pct}%"></i></div></div>
+    ${pomoTile()}
   </div>
   ${weekStrip()}
   <div class="home-grid3" id="home-cols">${homeColumns({
@@ -1959,6 +1962,175 @@ function bindTools() {
   });
 }
 
+// ───────── 뽀모도로 (홈 숫자 줄의 카드 · 할 일 줄의 🍅 · 다른 탭에선 위쪽 바에 남은 시간) ─────────
+/*
+ * 타이머는 이 브라우저에만 둔다 (localStorage 'pomo'). 끝나는 시각을 저장하므로 새로고침·창을 닫았다 열어도 이어진다.
+ * 집중이 끝나면 오늘 개수(이 브라우저, 'pomoDay')를 올리고, 할 일로 시작했으면 그 할 일의 pomos(서버)를 올린 뒤 휴식으로 넘어간다.
+ * 창이 여러 개면 storage 이벤트로 같이 맞추고, 끝내기는 저장된 상태가 그대로일 때 한 창만 한다.
+ */
+const POMO_DEF = { focus: 20, brk: 5 };
+const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 무시 */ } };
+// phase: 'focus' | 'brk'. 도는 중이면 endAt, 멈춘 동안은 left(남은 ms)
+const pomoState = () => lsGet('pomo', null);
+const pomoSet = () => ({ ...POMO_DEF, ...lsGet('pomoSet', {}) });
+const pomoToday = () => { const d = lsGet('pomoDay', {}); return d.date === today() ? d.n : 0; };
+const pomoLeft = st => Math.max(0, st.endAt ? st.endAt - Date.now() : st.left);
+const pomoFmt = ms => { const sec = Math.ceil(ms / 1000); return `${pad(Math.floor(sec / 60))}:${pad(sec % 60)}`; };
+const pomoLabel = t => t.pomos ? `<span class="muted small" title="이 일로 마친 뽀모도로">🍅×${t.pomos}${(pomoState() || {}).todoId === t.id ? ' 진행 중' : ''}</span>`
+  : (pomoState() || {}).todoId === t.id ? '<span class="muted small">🍅 진행 중</span>' : '';
+
+function pomoTile() {
+  const st = pomoState();
+  const set = pomoSet();
+  const t = st && st.todoId ? byId(S.todos, st.todoId) : null;
+  const acts = !st ? '<button class="small" data-pomo="start">▶ 시작</button><button class="ghost small" data-pomo="set">⚙ 설정</button>'
+    : `${st.endAt ? '<button class="ghost small" data-pomo="pause">⏸ 멈춤</button>' : '<button class="small" data-pomo="resume">▶ 계속</button>'}
+       <button class="ghost small" data-pomo="stop">⏹ 그만</button>`;
+  const label = !st ? '뽀모도로' : st.phase === 'brk' ? '휴식 중' : st.endAt ? '집중 중' : '멈춤';
+  return `<div class="panel stat pomo ${st && st.phase === 'brk' ? 'brk' : ''}" id="pomo-tile">
+    <div class="pomo-ring" id="pomo-ring"></div>
+    <div class="pomo-main">
+      <div class="label">${label} · 오늘 🍅 ${pomoToday()}</div>
+      <div class="value" id="pomo-time">${pomoFmt(st ? pomoLeft(st) : set.focus * 60000)}</div>
+      <div class="pomo-task">${t ? `▸ ${esc(t.title)}` : st ? (st.phase === 'brk' ? '잠깐 쉬어요 ☕' : '할 일 없이 집중') : `${set.focus}분 집중 · ${set.brk}분 휴식`}</div>
+    </div>
+    <div class="pomo-acts">${acts}</div>
+  </div>`;
+}
+
+/** 남은 시간만 고친다 (1초마다): 카드 숫자·링, 위쪽 바, 탭 제목 */
+function pomoPaint() {
+  const st = pomoState();
+  const left = st ? pomoLeft(st) : 0;
+  const time = $('#pomo-time');
+  if (time && st) time.textContent = pomoFmt(left);
+  const ring = $('#pomo-ring');
+  if (ring) {
+    const total = st ? (st.phase === 'brk' ? st.brk : st.focus) * 60000 : 1;
+    ring.style.setProperty('--p', st ? Math.round((1 - left / total) * 100) : 0);
+  }
+  let mini = $('#pomo-mini');
+  const show = st && currentTab() !== 'home';
+  if (show && !mini) {
+    mini = document.createElement('a');
+    mini.id = 'pomo-mini';
+    mini.href = '#home';
+    mini.title = '홈으로 (뽀모도로)';
+    $('#page-title').after(mini);
+  }
+  if (mini && !show) mini.remove();
+  if (show) {
+    mini.className = 'pomo-mini' + (st.phase === 'brk' ? ' brk' : '') + (st.endAt ? '' : ' paused');
+    mini.textContent = `${st.phase === 'brk' ? '☕' : '🍅'} ${pomoFmt(left)}${st.endAt ? '' : ' ⏸'}`;
+  }
+  document.title = st ? `${st.phase === 'brk' ? '☕' : '🍅'} ${pomoFmt(left)} · 하루한판` : '하루한판';
+}
+
+/** 홈 카드·할 일 줄까지 다시 그려야 할 때 (시작·끝·멈춤) */
+function pomoRefresh() {
+  const tile = $('#pomo-tile');
+  if (tile) tile.outerHTML = pomoTile();
+  $$('.todo-row').forEach(r => {
+    const t = byId(S.todos, r.dataset.id);
+    if (t) r.outerHTML = todoRow(t, { showSpace: isMixed() });
+  });
+  pomoPaint();
+}
+
+function pomoSave(st) { lsSet('pomo', st); pomoRefresh(); }
+
+function pomoStart(todoId = null) {
+  const set = pomoSet();
+  pomoBeep(0); // 소리는 사용자가 누른 뒤에야 켤 수 있어 시작할 때 미리 깨운다
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  pomoSave({ phase: 'focus', endAt: Date.now() + set.focus * 60000, focus: set.focus, brk: set.brk, todoId });
+}
+
+/** 지금 구간이 끝났으면 다음으로 (집중 → 휴식 → 끝). 창을 닫아 둔 사이에 끝났어도 여기서 센다 */
+function pomoCheck() {
+  const st = pomoState();
+  if (!st || !st.endAt || st.endAt > Date.now()) return;
+  if (st.phase === 'focus') {
+    const d = lsGet('pomoDay', {});
+    lsSet('pomoDay', { date: today(), n: (d.date === today() ? d.n : 0) + 1 });
+    const t = st.todoId ? byId(S.todos, st.todoId) : null;
+    if (t && canEdit(t.spaceId)) { t.pomos = (t.pomos || 0) + 1; save('todos', t); }
+    const late = Date.now() - st.endAt > 60000; // 오래전에 끝난 것은 알리지 않는다
+    lsSet('pomo', { ...st, phase: 'brk', endAt: st.endAt + st.brk * 60000 });
+    if (!late) pomoNotify('🍅 집중 끝!', `${t ? t.title + ' · ' : ''}${st.brk}분 쉬어요`);
+    pomoCheck(); // 휴식도 이미 끝났을 수 있다
+  } else {
+    lsSet('pomo', null);
+    if (Date.now() - st.endAt < 60000) pomoNotify('☕ 휴식 끝', '다시 집중해 볼까요?');
+  }
+  pomoRefresh();
+}
+
+function pomoNotify(title, body) {
+  pomoBeep(3);
+  setStatus(`${title} ${body}`);
+  try { if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body, icon: '/favicon.svg', tag: 'pomo' }); } catch (e) { /* 무시 */ }
+}
+
+let pomoAudio = null;
+/** 짧은 "삑" n번 (외부 소리 파일 없이) */
+function pomoBeep(n) {
+  try {
+    pomoAudio = pomoAudio || new AudioContext();
+    pomoAudio.resume();
+    for (let i = 0; i < n; i++) {
+      const o = pomoAudio.createOscillator(), g = pomoAudio.createGain();
+      const t = pomoAudio.currentTime + i * 0.35;
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.2, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      o.connect(g).connect(pomoAudio.destination);
+      o.start(t); o.stop(t + 0.25);
+    }
+  } catch (e) { /* 소리 없음 */ }
+}
+
+function pomoSettings() {
+  const set = pomoSet();
+  openForm({
+    title: '뽀모도로 시간',
+    fields: [
+      { name: 'focus', label: '집중 (분)', type: 'number', required: true },
+      { name: 'brk', label: '휴식 (분)', type: 'number', required: true },
+    ],
+    values: set,
+    meta: '이 브라우저에만 저장돼요. 다음 시작부터 적용돼요.',
+    onSubmit: v => {
+      const n = (x, d) => Math.min(180, Math.max(1, Math.round(Number(x)) || d));
+      lsSet('pomoSet', { focus: n(v.focus, POMO_DEF.focus), brk: n(v.brk, POMO_DEF.brk) });
+      pomoRefresh();
+    },
+  });
+}
+
+function pomoInit() {
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-pomo]');
+    if (!b) return;
+    const st = pomoState();
+    const act = b.dataset.pomo;
+    if (act === 'start') {
+      const id = b.dataset.todo || null;
+      if (st && st.phase === 'focus' && !confirm('지금 하던 뽀모도로를 그만두고 새로 시작할까요?')) return;
+      pomoStart(id);
+    } else if (act === 'pause' && st) pomoSave({ ...st, left: pomoLeft(st), endAt: null });
+    else if (act === 'resume' && st) pomoSave({ ...st, endAt: Date.now() + st.left, left: null });
+    else if (act === 'stop') pomoSave(null);
+    else if (act === 'set') pomoSettings();
+  });
+  // 다른 창에서 시작·멈춤하면 이 창도 맞춘다
+  window.addEventListener('storage', e => { if (e.key === 'pomo' || e.key === 'pomoDay') pomoRefresh(); });
+  setInterval(() => { pomoCheck(); pomoPaint(); }, 1000);
+  pomoCheck();
+  pomoPaint();
+}
+
 // ───────── 시작 ─────────
 async function init() {
   bindTools();
@@ -1973,6 +2145,7 @@ async function init() {
 
   window.addEventListener('hashchange', () => { flushNote(); UI.logScroll = null; render(); });
   render();
+  pomoInit();
   if (new URLSearchParams(location.search).get('google') === 'linked') {
     setStatus(`Google 계정을 연결했습니다 (${(S.google || {}).email || ''})`);
     history.replaceState(null, '', '/board' + location.hash);

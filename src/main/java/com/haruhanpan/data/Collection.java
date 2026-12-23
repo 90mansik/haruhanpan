@@ -24,7 +24,8 @@ public enum Collection {
 	TODOS("todos", "todos", "rank_no, created_at",
 			text("title"), text("due"), text("priority"), text("tag"), text("memo"),
 			bool("done"), text("doneAt", "done_at"), text("createdAt", "created_at"), text("status"),
-			num("rank", "rank_no"), text("assignee", "assignee_id"), text("repeat", "repeat_rule")),
+			num("rank", "rank_no"), text("assignee", "assignee_id"), text("repeat", "repeat_rule"),
+			num("pomos", "pomo_count")),
 
 	EVENTS("events", "events", "start_date, start_time",
 			text("title"), text("date", "start_date"), text("endDate", "end_date"),
