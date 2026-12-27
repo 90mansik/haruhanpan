@@ -47,7 +47,11 @@
 - [x] **대시보드 ↔ 가계부 전환 버튼**: 상단 바에 하나. 보고 있던 공간을 그대로 이어서 연다
 
 ### 2차: 계획과 습관
-- [ ] **예산**: 대분류별 월 목표 → 목표 대비 남은 금액·초과 표시. 수입 목표 대비 %
+- [x] **계획 탭** (예산 대신, 2026-12-27, Flyway V21): 상단 `월간 | 연간 | 계획`. 해마다 월 예산·1년 목표·메모.
+      실제 금액은 내역에서 계산하고, 내역 하나는 가장 잘 맞는 항목 하나에만 들어간다
+      (소분류 → 대분류 → 분류를 안 정한 "나머지 전부", 같으면 사람까지 맞는 쪽). 맞는 항목이 없으면 "계획에 없는 …".
+      메모는 할 일·표·글 세 종류를 화면에서 만든다. 다른 해 계획을 복사할 수 있다
+      원형 그래프: 매달 나누기(수입 계획을 항목별로), 1년에 모을 돈(매달 × 12 + 1년 목표), 항목마다 달성률 원
 - [x] **정기결제 자동 기록** (고정지출 복사 대신, 2026-11-15): 이름·금액·분류·결제수단·매달 결제일·시작/끝 날짜.
       매일 00:05(KST)와 서버 시작 시 결제일이 지난 것을 기록 (`LedgerRecurringJob`). 달마다 한 번만(`ledger_recurring_runs`),
       자동 기록된 내역을 지우면 다시 만들지 않음, 결제일이 그 달에 없으면 말일, 시작일 이전은 소급하지 않음.
@@ -89,7 +93,8 @@
 | `ledger_methods` | space_id, name, sort_no |
 | `ledger_entries` | space_id, entry_date, kind(INCOME·SAVING·FIXED·VARIABLE), major, minor, memo, amount NUMBER(15), method, person_id, created_by, updated_by, version |
 | `ledger_settings` | space_id, month_start_day |
-| (2차) `ledger_budgets` | space_id, major, amount (매달 같은 값, 필요하면 월별로 확장) |
+| `ledger_plan_items` | space_id, plan_year, span(month·year), kind(income·saving·expense), name, categories, person_id, amount, memo, sort_no, version |
+| `ledger_plan_notes` | space_id, plan_year, note_type(todo·table·text), title, body(CLOB), sort_no, version |
 
 1차 실제 구현(V6): `ledger_settings`(월 시작일 + 결제수단을 줄바꿈으로), `ledger_categories`(대분류 한 줄 + 소분류를
 줄바꿈으로), `ledger_entries`. 설정 행이 없으면 기본 분류(`LedgerDefaults`)를 보여 주고, 처음 저장할 때 행이 생긴다.

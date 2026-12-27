@@ -353,4 +353,94 @@ class LedgerTest {
 		mvc.perform(get("/api/ledger/spaces/sp-owner/year").param("year", "2026").with(user("kim"))).andExpect(status().isForbidden());
 		mvc.perform(get("/api/ledger/spaces/sp-owner/year").param("year", "1999").with(user("haru"))).andExpect(status().isBadRequest());
 	}
+
+	// ───────── 계획 ─────────
+
+	private JsonNode plan(String month) throws Exception {
+		return body(mvc.perform(get("/api/ledger/spaces/" + team + "/plan").param("month", month).with(user("lee")))
+			.andExpect(status().isOk()));
+	}
+
+	private static String item(String span, String kind, String name, long amount, String person, String categories) {
+		return "{\"year\":2027,\"span\":\"" + span + "\",\"kind\":\"" + kind + "\",\"name\":\"" + name + "\",\"amount\":" + amount
+				+ ",\"personId\":\"" + person + "\",\"categories\":[" + categories + "]}";
+	}
+
+	@Test
+	void 계획은_내역_하나를_가장_잘_맞는_항목_하나에만_센다() throws Exception {
+		String kim = userId("kim");
+		String allowance = "{\"major\":\"용돈\"}";
+		String url = "/api/ledger/spaces/" + team + "/plan/items/";
+		int n = 0;
+		for (String item : new String[] {
+				item("month", "expense", "생활비", 1_500_000, "", ""),
+				item("month", "expense", "용돈", 250_000, "", allowance),
+				item("month", "expense", "김철수 용돈", 350_000, kim, allowance),
+				item("month", "expense", "세금", 100_000, "", "{\"major\":\"기타\",\"minor\":\"세금\"}"),
+				item("month", "saving", "ISA", 1_200_000, "", "{\"major\":\"저축·투자\",\"minor\":\"ISA\"}"),
+				item("year", "saving", "연금저축", 6_000_000, "", "{\"major\":\"연금·노후\"}") }) {
+			String sorted = item.replaceFirst("\\{", "{\"sort\":" + n + ",");
+			as("kim", put(url + "p" + n++), sorted).andExpect(status().isOk());
+		}
+
+		entry("haru", team, "a", e("2027-01-03", "variable", "식비", 30_000, "", "")).andExpect(status().isOk());
+		entry("haru", team, "b", e("2027-01-04", "variable", "용돈", 10_000, "", "")).andExpect(status().isOk());
+		entry("haru", team, "c", e("2027-01-05", "variable", "용돈", 20_000, "", kim)).andExpect(status().isOk());
+		entry("haru", team, "d", "{\"date\":\"2027-01-06\",\"kind\":\"fixed\",\"major\":\"기타\",\"minor\":\"세금\",\"amount\":5000}")
+			.andExpect(status().isOk());
+		entry("haru", team, "e", e("2027-01-07", "saving", "연금·노후", 1_000_000, "", "")).andExpect(status().isOk());
+		entry("haru", team, "f", e("2027-02-07", "saving", "연금·노후", 2_000_000, "", "")).andExpect(status().isOk());
+		entry("haru", team, "g", e("2027-01-08", "saving", "목적통장", 70_000, "", "")).andExpect(status().isOk());
+		entry("haru", team, "h", e("2026-12-31", "variable", "식비", 999, "", "")).andExpect(status().isOk());
+
+		JsonNode p = plan("2027-01");
+		assertThat(p.get("items").valueStream().map(i -> i.get("spent").asLong()).toList())
+			.containsExactly(30_000L, 10_000L, 20_000L, 5_000L, 0L, 1_000_000L);
+		assertThat(p.get("items").get(5).get("yearSpent").asLong()).isEqualTo(3_000_000);
+		assertThat(p.get("unplanned").get("saving").asLong()).isEqualTo(70_000);
+		assertThat(p.get("unplanned").get("expense").asLong()).isZero();
+		assertThat(p.get("actual").get("expense").asLong()).isEqualTo(65_000);
+		assertThat(plan("2026-12").get("items").size()).isZero();
+		assertThat(plan("2026-12").get("years").get(0).asInt()).isEqualTo(2027);
+	}
+
+	@Test
+	void 다른_해_계획을_복사하면_할_일은_풀리고_있는_계획은_바꾸지_않는다() throws Exception {
+		String base = "/api/ledger/spaces/" + team + "/plan";
+		as("kim", put(base + "/items/p1"), item("month", "expense", "생활비", 100, userId("kim"), "{\"major\":\"식비\"}")).andExpect(status().isOk());
+		as("kim", put(base + "/notes/n1"), "{\"year\":2027,\"type\":\"todo\",\"title\":\"할 일\",\"body\":\"[x] 개설\\n[ ] 매수\"}").andExpect(status().isOk());
+		as("kim", put(base + "/notes/n2"), "{\"year\":2027,\"type\":\"table\",\"title\":\"표\",\"body\":\"\\t금액\\n합계\\t10\",\"sort\":1}").andExpect(status().isOk());
+		as("lee", post(base + "/copy"), "{\"from\":2027,\"to\":2028}").andExpect(status().isForbidden());
+		as("kim", post(base + "/copy"), "{\"from\":2026,\"to\":2028}").andExpect(status().isBadRequest());
+		as("kim", post(base + "/copy"), "{\"from\":2027,\"to\":2028}").andExpect(status().isOk());
+		as("kim", post(base + "/copy"), "{\"from\":2027,\"to\":2028}").andExpect(status().isBadRequest());
+		JsonNode p = plan("2028-03");
+		assertThat(p.get("items").size()).isEqualTo(1);
+		assertThat(p.get("items").get(0).get("personId").asString()).isEqualTo(userId("kim"));
+		assertThat(p.get("items").get(0).get("categories").get(0).get("major").asString()).isEqualTo("식비");
+		assertThat(p.get("notes").get(0).get("body").asString()).isEqualTo("[ ] 개설\n[ ] 매수");
+		assertThat(p.get("notes").get(1).get("body").asString()).isEqualTo("\t금액\n합계\t10");
+		assertThat(plan("2027-01").get("notes").get(0).get("body").asString()).startsWith("[x]");
+	}
+
+	@Test
+	void 계획_항목과_메모_수정_충돌_권한_삭제() throws Exception {
+		String base = "/api/ledger/spaces/" + team + "/plan";
+		as("kim", put(base + "/items/p1"), item("month", "expense", "생활비", 100, "", "")).andExpect(status().isOk());
+		as("lee", put(base + "/items/p1"), item("month", "expense", "생활비", 200, "", "")).andExpect(status().isForbidden());
+		String v1 = item("month", "expense", "생활비", 200, "", "").replaceFirst("\\{", "{\"version\":1,");
+		as("kim", put(base + "/items/p1"), v1).andExpect(status().isOk());
+		as("haru", put(base + "/items/p1"), v1).andExpect(status().isConflict());
+		as("kim", put(base + "/notes/n1"), "{\"year\":2027,\"type\":\"text\",\"title\":\"규칙\",\"body\":\"" + "가".repeat(5000) + "\"}")
+			.andExpect(status().isOk());
+		assertThat(plan("2027-01").get("notes").get(0).get("body").asString()).hasSize(5000);
+		as("lee", delete(base + "/notes/n1"), null).andExpect(status().isForbidden());
+		as("kim", delete(base + "/notes/n1"), null).andExpect(status().isOk());
+		as("kim", delete(base + "/items/p1"), null).andExpect(status().isOk());
+		assertThat(plan("2027-01").get("years").size()).isZero();
+
+		as("kim", put(base + "/items/p1"), item("month", "expense", "생활비", 100, "", "")).andExpect(status().isOk());
+		as("haru", delete("/api/spaces/" + team), null).andExpect(status().isOk());
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM ledger_plan_items").query(Integer.class).single()).isZero();
+	}
 }

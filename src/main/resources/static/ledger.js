@@ -5,7 +5,7 @@
  * 한 달은 "월 시작일"부터 다음 달 시작일 전날까지 (시작일 25일 → 2월 = 1/25 ~ 2/24).
  * 내역은 목록 / 달력 두 가지로 본다. 달력에서 날짜를 누르면 그날 상세 창(내역·결제 예정·이 날 추가)이 열린다.
  * 정기결제는 서버가 결제일에 내역을 자동으로 만든다. 화면은 관리와 "예정" 표시만 한다.
- * 월간 / 연간 두 화면. 연간은 GET /api/ledger/spaces/{sid}/year?year=YYYY (달 구분은 월 시작일 기준).
+ * 월간 / 연간 / 계획 세 화면 (계획은 ledger-plan.js). 연간은 GET /api/ledger/spaces/{sid}/year?year=YYYY (달 구분은 월 시작일 기준).
  */
 
 // ───────── 상태 ─────────
@@ -16,7 +16,8 @@ const L = {
   data: null,       // 그 달 응답 {settings, categories, from, to, entries, summary}
   filter: 'all',    // 내역 목록: all · income · saving · expense
   view: 'list',     // 내역 보기: list · calendar (브라우저에 기억)
-  mode: 'month',    // 화면: month · year (브라우저에 기억)
+  mode: 'month',    // 화면: month · year · plan (브라우저에 기억)
+  pdata: null,      // 계획 응답 {year, month, years, items, notes, actual, unplanned, categories, settings}
   year: null,       // 연간에서 보는 해
   ydata: null,      // 연간 응답 {year, from, to, settings, categories, months, summary, savingByMajor, savingTotals}
   last: {},         // 빠른 입력에서 마지막으로 고른 값 (구분·날짜·결제수단·사람)
@@ -124,18 +125,23 @@ async function loadYear() {
   L.ydata = await request('GET', `${api(L.sid)}/year?year=${L.year}`);
   render();
 }
-/** 지금 화면(월간·연간)을 다시 받는다 */
-const reloadView = () => (L.mode === 'year' ? loadYear() : loadMonth());
+/** 지금 화면(월간·연간·계획)을 다시 받는다 */
+const reloadView = () => (L.mode === 'plan' ? loadPlan() : L.mode === 'year' ? loadYear() : loadMonth());
 
 function setMode(mode) {
+  // 계획이 있는 해로 자동으로 옮겨 간 것이면 보던 달로 되돌린다
+  if (L.mode === 'plan' && L.planBack && L.month === L.planBack.to) L.month = L.planBack.from;
+  L.planBack = null;
   L.mode = mode;
   try { localStorage.setItem('ledgerMode', mode); } catch (e) { /* 무시 */ }
   if (mode === 'year') { L.year = Number((L.month || today()).slice(0, 4)); loadYear().catch(showError); }
+  else if (mode === 'plan') loadPlan(true).catch(showError);
   else loadMonth(!L.month).catch(showError);
 }
 const modeSeg = () => `<div class="seg" role="group" aria-label="화면">
   <button type="button" class="${L.mode === 'month' ? 'on' : ''}" data-mode="month">월간</button>
-  <button type="button" class="${L.mode === 'year' ? 'on' : ''}" data-mode="year">연간</button></div>`;
+  <button type="button" class="${L.mode === 'year' ? 'on' : ''}" data-mode="year">연간</button>
+  <button type="button" class="${L.mode === 'plan' ? 'on' : ''}" data-mode="plan">계획</button></div>`;
 
 // ───────── 화면 ─────────
 function renderTopbar() {
@@ -155,6 +161,7 @@ function render() {
   on(fresh, 'click', '[data-mode]', el => { if (el.dataset.mode !== L.mode) setMode(el.dataset.mode); });
   bindDonutHover(fresh);
   if (L.mode === 'year') { renderYear(fresh); return; }
+  if (L.mode === 'plan') { renderPlan(fresh); return; }
   const d = L.data;
   const s = d.summary;
   const [y, m] = L.month.split('-');
@@ -749,13 +756,13 @@ function bindAddForm(form) {
   });
 }
 
-/** 분류 이름을 받아 저장한다 (major 가 없으면 대분류, 있으면 그 아래 소분류). @return 새 이름 또는 null */
-async function askCategory(kind, major) {
+/** 분류 이름을 받아 저장한다 (major 가 없으면 대분류, 있으면 그 아래 소분류). d: 분류가 들어 있는 응답(월간·계획). @return 새 이름 또는 null */
+async function askCategory(kind, major, d = L.data) {
   const label = major ? `"${major}" 아래에 추가할 소분류 이름` : `새 ${{ income: '수입', saving: '저축', expense: '지출' }[CAT_KIND(kind)]} 대분류 이름`;
   const name = (prompt(label) || '').trim();
   if (!name) return null;
   if (name.length > 50) { alert('분류 이름은 50자까지'); return null; }
-  const cats = JSON.parse(JSON.stringify(L.data.categories));
+  const cats = JSON.parse(JSON.stringify(d.categories));
   const list = cats[CAT_KIND(kind)];
   if (major) {
     const c = list.find(x => x.major === major);
@@ -767,8 +774,8 @@ async function askCategory(kind, major) {
   try {
     setStatus('저장 중…');
     await request('PUT', `${api(L.sid)}/settings`,
-      { monthStartDay: L.data.settings.monthStartDay, methods: L.data.settings.methods, categories: cats });
-    L.data.categories = cats;
+      { monthStartDay: d.settings.monthStartDay, methods: d.settings.methods, categories: cats });
+    d.categories = cats;
     savedNow();
     return name;
   } catch (err) {
@@ -985,7 +992,7 @@ function settingsDialog(d = L.data) {
       await request('PUT', `${api(L.sid)}/settings`, body);
       dlg.close();
       savedNow();
-      if (L.mode === 'year') await loadYear();
+      if (L.mode !== 'month') await reloadView();
       else await loadMonth(body.monthStartDay !== d.settings.monthStartDay);
     } catch (err) { alert(err.message); }
   });
@@ -1072,7 +1079,7 @@ function bindTools() {
     if (e.target.value === '__new') { e.target.value = L.sid; newTeamDialog(); return; }
     selectSpace(e.target.value);
     history.replaceState(null, '', '/ledger?space=' + encodeURIComponent(L.sid));
-    (L.mode === 'year' ? loadYear() : loadMonth(true)).catch(showError);
+    (L.mode === 'month' ? loadMonth(true) : L.mode === 'plan' ? loadPlan(true) : loadYear()).catch(showError);
   });
   // 하루한판으로: 같은 공간을 보도록 하루한판의 보기 범위를 맞춘다
   $('#btn-dashboard').addEventListener('click', () => {
@@ -1091,7 +1098,7 @@ function bindTools() {
   // 다른 탭·다른 사람의 변경: 이 탭으로 돌아오면 다시 받는다 (입력 중이거나 창이 열려 있으면 건너뜀)
   document.addEventListener('visibilitychange', () => {
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    if (document.visibilityState === 'visible' && (L.data || L.ydata) && !$('#dlg').open && !typing) reloadView().catch(() => {});
+    if (document.visibilityState === 'visible' && (L.data || L.ydata || L.pdata) && !$('#dlg').open && !typing) reloadView().catch(() => {});
   });
 }
 
@@ -1113,9 +1120,13 @@ async function init() {
   selectSpace(L.spaces.some(s => s.id === want) ? want : personalId());
   L.month = today().slice(0, 7);
   try { if (localStorage.getItem('ledgerView') === 'calendar') L.view = 'calendar'; } catch (e) { /* 무시 */ }
-  try { if (localStorage.getItem('ledgerMode') === 'year') { L.mode = 'year'; L.year = Number(L.month.slice(0, 4)); } } catch (e) { /* 무시 */ }
   try {
-    await reloadView();
+    const mode = localStorage.getItem('ledgerMode');
+    if (mode === 'year') { L.mode = 'year'; L.year = Number(L.month.slice(0, 4)); }
+    if (mode === 'plan') L.mode = 'plan';
+  } catch (e) { /* 무시 */ }
+  try {
+    await (L.mode === 'plan' ? loadPlan(true) : reloadView());
   } catch (e) {
     $('#main').innerHTML = `<div class="empty">가계부를 불러오지 못했습니다: ${esc(e.message)}</div>`;
   }

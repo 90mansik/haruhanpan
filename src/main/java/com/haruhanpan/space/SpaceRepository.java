@@ -133,7 +133,8 @@ public class SpaceRepository {
 		jdbc.sql("DELETE FROM day_offs WHERE scope = :sid").param("sid", spaceId).update();
 		jdbc.sql("DELETE FROM ledger_recurring_runs WHERE recurring_id IN (SELECT id FROM ledger_recurring WHERE space_id = :sid)")
 			.param("sid", spaceId).update();
-		for (String table : List.of("ledger_entries", "ledger_recurring", "ledger_categories", "ledger_settings")) {
+		for (String table : List.of("ledger_entries", "ledger_recurring", "ledger_categories", "ledger_settings",
+				"ledger_plan_items", "ledger_plan_notes")) {
 			jdbc.sql("DELETE FROM " + table + " WHERE space_id = :sid").param("sid", spaceId).update();
 		}
 		for (String table : List.of("trip_places", "trip_tickets", "trip_checks", "trip_expenses", "trip_notes", "trips")) {

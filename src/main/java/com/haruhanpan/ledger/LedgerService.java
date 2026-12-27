@@ -39,19 +39,22 @@ public class LedgerService {
 
 	private static final Pattern ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 	private static final Set<String> ENTRY_KINDS = Set.of("income", "saving", "fixed", "variable");
-	private static final List<String> CATEGORY_KINDS = List.of("income", "saving", "expense");
+	static final List<String> CATEGORY_KINDS = List.of("income", "saving", "expense");
 	private static final long MAX_AMOUNT = 999_999_999_999L;
-	private static final int NAME_MAX = 50;
+	static final int NAME_MAX = 50;
 	/** 정기결제 "오늘" 기준 (서버 시간대와 상관없이 한국 날짜) */
 	static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 
 	private final LedgerRepository ledger;
 	private final LedgerRecurringRepository recurring;
+	private final LedgerPlanRepository plans;
 	private final SpaceService spaces;
 
-	public LedgerService(LedgerRepository ledger, LedgerRecurringRepository recurring, SpaceService spaces) {
+	public LedgerService(LedgerRepository ledger, LedgerRecurringRepository recurring, LedgerPlanRepository plans,
+			SpaceService spaces) {
 		this.ledger = ledger;
 		this.recurring = recurring;
+		this.plans = plans;
 		this.spaces = spaces;
 	}
 
@@ -294,6 +297,9 @@ public class LedgerService {
 		});
 		data.put("entries", ledger.allEntries(spaceId));
 		data.put("recurring", recurring.findBySpace(spaceId));
+		data.put("plans", plans.years(spaceId).stream().map(y -> Map.of("year", y,
+				"items", plans.items(spaceId, y).stream().map(LedgerPlanService::toApi).toList(),
+				"notes", plans.notes(spaceId, y))).toList());
 		return data;
 	}
 
@@ -370,7 +376,7 @@ public class LedgerService {
 
 	// ───────── 설정 ─────────
 
-	private Map<String, Object> settingsOf(String spaceId) {
+	Map<String, Object> settingsOf(String spaceId) {
 		return ledger.settings(spaceId).orElseGet(() -> {
 			Map<String, Object> s = new LinkedHashMap<>();
 			s.put("monthStartDay", LedgerDefaults.MONTH_START_DAY);
@@ -380,7 +386,7 @@ public class LedgerService {
 	}
 
 	/** 저장된 분류, 한 번도 저장하지 않았으면 기본값. 화면 형식 {kind: [{major, minors}]} */
-	private Map<String, Object> categoriesOf(String spaceId) {
+	Map<String, Object> categoriesOf(String spaceId) {
 		boolean saved = ledger.settings(spaceId).isPresent();
 		return toApi(saved ? ledger.categories(spaceId) : LedgerDefaults.categories());
 	}
@@ -409,11 +415,7 @@ public class LedgerService {
 		if (!ENTRY_KINDS.contains(kind)) {
 			throw new IllegalArgumentException("구분은 수입·저축·고정지출·변동지출 중 하나");
 		}
-		long amount = body.get("amount") instanceof Number n && n.doubleValue() == Math.floor(n.doubleValue())
-				? n.longValue() : 0;
-		if (amount <= 0 || amount > MAX_AMOUNT) {
-			throw new IllegalArgumentException("금액은 1원 이상 정수");
-		}
+		long amount = amount(body.get("amount"));
 		String major = name(body.get("major"), "대분류");
 		String minor = optional(body.get("minor"), "소분류", NAME_MAX);
 		String memo = optional(body.get("memo"), "사용내역", 500);
@@ -437,11 +439,7 @@ public class LedgerService {
 		if (!ENTRY_KINDS.contains(kind)) {
 			throw new IllegalArgumentException("구분은 수입·저축·고정지출·변동지출 중 하나");
 		}
-		long amount = body.get("amount") instanceof Number n && n.doubleValue() == Math.floor(n.doubleValue())
-				? n.longValue() : 0;
-		if (amount <= 0 || amount > MAX_AMOUNT) {
-			throw new IllegalArgumentException("금액은 1원 이상 정수");
-		}
+		long amount = amount(body.get("amount"));
 		int day = body.get("dayOfMonth") instanceof Number n ? n.intValue() : 0;
 		if (day < 1 || day > 31) {
 			throw new IllegalArgumentException("결제일은 1~31일");
@@ -468,12 +466,12 @@ public class LedgerService {
 				amount, optional(body.get("method"), "결제수단", NAME_MAX), person, day, start, end, active);
 	}
 
-	private Set<String> memberIds(String spaceId) {
+	Set<String> memberIds(String spaceId) {
 		return spaces.membersOf(List.of(spaceId)).getOrDefault(spaceId, List.of()).stream()
 			.map(m -> (String) m.get("id")).collect(Collectors.toSet());
 	}
 
-	private static YearMonth parseMonth(String month) {
+	static YearMonth parseMonth(String month) {
 		try {
 			return YearMonth.parse(month == null ? "" : month);
 		} catch (DateTimeParseException e) {
@@ -481,14 +479,23 @@ public class LedgerService {
 		}
 	}
 
-	private static void requireId(String id) {
+	static void requireId(String id) {
 		if (id == null || !ID.matcher(id).matches()) {
 			throw new IllegalArgumentException("잘못된 id");
 		}
 	}
 
+	/** 1원 이상 정수 */
+	static long amount(Object value) {
+		long amount = value instanceof Number n && n.doubleValue() == Math.floor(n.doubleValue()) ? n.longValue() : 0;
+		if (amount <= 0 || amount > MAX_AMOUNT) {
+			throw new IllegalArgumentException("금액은 1원 이상 정수");
+		}
+		return amount;
+	}
+
 	/** 비어 있으면 안 되는 이름 (1~50자) */
-	private static String name(Object value, String label) {
+	static String name(Object value, String label) {
 		String s = text(value);
 		if (s.isEmpty() || s.length() > NAME_MAX || s.contains("\n")) {
 			throw new IllegalArgumentException(label + "은(는) 1~" + NAME_MAX + "자");
@@ -496,7 +503,7 @@ public class LedgerService {
 		return s;
 	}
 
-	private static String optional(Object value, String label, int max) {
+	static String optional(Object value, String label, int max) {
 		String s = text(value);
 		if (s.length() > max) {
 			throw new IllegalArgumentException(label + "은(는) " + max + "자까지");
@@ -522,7 +529,7 @@ public class LedgerService {
 		return result;
 	}
 
-	private static String text(Object value) {
+	static String text(Object value) {
 		return value == null ? "" : value.toString().strip();
 	}
 }
