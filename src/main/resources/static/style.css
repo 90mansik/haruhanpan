@@ -701,6 +701,9 @@ input.wk-title:focus { outline: 0; }
 #wiki-editor { position: relative; }
 .wk-dragging { opacity: .35; }
 body.wk-drag-on, body.wk-drag-on * { cursor: grabbing !important; user-select: none; }
+/* 여러 문단에 걸쳐 고른 동안: 글자 화면처럼 (편집기 서식 막대는 숨김 — 위쪽 막대는 한 문단 안에서만) */
+#wiki-editor.wk-loose .ce-inline-toolbar, #wiki-editor.wk-loose .ce-toolbar { display: none !important; }
+#wiki-editor.wk-loose [data-wk-loose] { cursor: text; }
 .wk-editor .ce-toolbar__settings-btn { cursor: grab; }
 .wk-editor s { text-decoration: line-through; }
 /* Editor.js 를 테마에 맞춤 */

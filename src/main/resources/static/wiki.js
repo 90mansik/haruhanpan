@@ -12,6 +12,8 @@
 const EDITOR_FILES = ['editorjs.umd.js', 'header.umd.js', 'editorjs-list.umd.js', 'quote.umd.js', 'code.umd.js',
   'delimiter.umd.js', 'table.umd.js', 'image.umd.js', 'marker.umd.js', 'inline-code.umd.js'];
 let editorLoading = null;
+/** 손가락으로 쓰는 기기 (휴대폰·태블릿) */
+const TOUCH = matchMedia('(pointer: coarse)').matches;
 /** 편집기 파일 10개를 차례로 불러온다. 전부 끝난 다음에만 준비된 것으로 본다 (중간에 부르면 같은 약속을 기다린다) */
 function loadEditor() {
   if (!editorLoading) {
@@ -270,6 +272,7 @@ function renderWiki(root) {
         <span class="grow"></span>
         ${editable && editableSpaces().length > 1 && !cur.parentId ? `<select id="note-space" title="이 페이지(하위 포함)를 다른 공간으로">${editableSpaces().map(s =>
           `<option value="${esc(s.id)}" ${s.id === cur.spaceId ? 'selected' : ''}>${esc(spaceLabel(s))}</option>`).join('')}</select>` : ''}
+        <button class="ghost small" data-act="export" title="마크다운으로 저장·복사">⬇ 내보내기</button>
         ${editable ? '<button class="ghost small" data-act="keys" title="입력 단축키">⌨ 단축키</button>' : ''}
         ${editable ? `<button class="ghost small" data-act="pin">${cur.pinned ? '📌 고정 해제' : '📌 홈에 고정'}</button>` : '<span class="badge lang">보기 전용</span>'}
       </div>
@@ -490,6 +493,7 @@ function bindWiki(root, cur, editable) {
     placePage(page, byId(S.notes, el.dataset.id), zone(el, e));
   });
   on(root, 'dragend', '.wk-row', () => { wikiDrag = null; });
+  if (cur) on(root, 'click', '[data-act="export"]', (el, e) => { e.stopPropagation(); exportMenu(cur, el); });
 
   if (!cur || !editable) return;
   on(root, 'click', '[data-act="child-cur"]', () => newPage(cur));
@@ -785,7 +789,7 @@ let wikiRange = null;   // 마지막 선택 영역 (서식 적용용)
 function rememberSelection() {
   const holder = document.getElementById('wiki-editor');
   const sel = getSelection();
-  if (!wikiEditor || !holder || !sel.rangeCount || !holder.contains(sel.anchorNode)) return;
+  if (!wikiEditor || !wikiEditor.blocks || !holder || !sel.rangeCount || !holder.contains(sel.anchorNode)) return;
   wikiRange = sel.getRangeAt(0).cloneRange();
   const i = wikiEditor.blocks.getCurrentBlockIndex();
   if (i >= 0) wikiBlockIndex = i;
@@ -898,6 +902,178 @@ function bindFormatBar(editor) {
       quote: { text: '', caption: '', alignment: 'left' } }[v];
     const index = insertAfterCurrent(editor, v, data);
     setTimeout(() => focusBlockText(editor, index), 0);
+  });
+}
+
+// ───────── 여러 문단에 걸쳐 글자 고르기 ─────────
+/*
+ * 편집기는 문단마다 따로 편집 칸이라, 브라우저가 드래그 선택을 처음 누른 문단 안에 가둔다.
+ * 그리고 Editor.js 는 다른 문단으로 넘어가면 글자 선택을 지우고 블록 전체를 고른다 → 원하는 만큼 못 고름.
+ * 그래서 누른 채 다른 문단으로 넘어가면 잠시 편집 칸을 풀어(글자만 있는 화면) 직접 선택을 늘린다.
+ * 놓은 뒤에도 고른 글자가 남아 있는 동안은 그대로 두고(복사), 다시 누르거나 글자를 치면 편집 칸으로 되돌린다.
+ */
+function attachTextSelect(holder) {
+  let drag = null;   // { anchor: {node, offset}, from: 시작 블록 }
+  let loose = false; // 편집 칸을 풀어 둔 상태
+  const pointAt = (x, y) => {
+    if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); return p && { node: p.offsetNode, offset: p.offset }; }
+    const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+    return r && { node: r.startContainer, offset: r.startOffset };
+  };
+  const loosen = () => {
+    loose = true;
+    holder.querySelectorAll('[contenteditable="true"]').forEach(el => { el.setAttribute('contenteditable', 'false'); el.dataset.wkLoose = '1'; });
+    holder.classList.add('wk-loose');
+  };
+  const tighten = () => {
+    if (!loose) return;
+    loose = false;
+    holder.querySelectorAll('[data-wk-loose]').forEach(el => { el.setAttribute('contenteditable', 'true'); delete el.dataset.wkLoose; });
+    holder.classList.remove('wk-loose');
+  };
+  holder.addEventListener('mousedown', e => {
+    tighten();
+    const block = e.target.closest('.ce-block');
+    if (e.button !== 0 || e.shiftKey || !block || !e.target.closest('[contenteditable="true"]')) { drag = null; return; }
+    drag = { anchor: pointAt(e.clientX, e.clientY), from: block };
+  }, true);
+  // 누른 채 다른 문단에 들어가면(마우스가 넘어가는 순간) 편집 칸을 풀고, Editor.js 의 "블록 전체 고르기" 는 끼어들지 않게
+  window.addEventListener('mouseover', e => {
+    if (!drag || !(e.buttons & 1)) return;
+    e.stopPropagation();
+    const block = e.target.closest && e.target.closest('.ce-block');
+    if (!loose && block && block !== drag.from && holder.contains(block)) loosen();
+  }, true);
+  window.addEventListener('mousemove', e => {
+    if (!drag || !(e.buttons & 1) || !drag.anchor) return;
+    if (!loose) {
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      const block = over && over.closest('.ce-block');
+      if (!block || block === drag.from || !holder.contains(block)) return;
+      loosen();
+    }
+    const to = pointAt(e.clientX, e.clientY);
+    if (!to || !holder.contains(to.node)) return;
+    e.preventDefault();
+    getSelection().setBaseAndExtent(drag.anchor.node, drag.anchor.offset, to.node, to.offset);
+  });
+  window.addEventListener('mouseup', () => {
+    drag = null;
+    if (loose && getSelection().isCollapsed) tighten();
+  });
+  // 복사(⌘C) 등은 그대로, 글자를 치면 편집 칸으로 되돌리고 고른 끝에 커서
+  document.addEventListener('keydown', e => {
+    if (!loose || ['Shift', 'Meta', 'Control', 'Alt'].includes(e.key) || ((e.metaKey || e.ctrlKey) && /^[ca]$/i.test(e.key))) return;
+    const sel = getSelection();
+    const node = sel.focusNode, offset = sel.focusOffset;
+    tighten();
+    const host = node && (node.nodeType === 1 ? node : node.parentElement).closest('[contenteditable="true"]');
+    if (host) { host.focus(); sel.collapse(node, offset); }
+    if (e.key === 'Backspace' || e.key === 'Delete') e.preventDefault(); // 여러 문단 지우기는 하지 않는다 (한 글자씩 지워지면 헷갈림)
+  }, true);
+  document.addEventListener('selectionchange', () => { if (loose && !drag && getSelection().isCollapsed) tighten(); });
+}
+
+// ───────── 마크다운으로 내보내기 ─────────
+/** 글자 속 마크다운 기호를 글자로 */
+const mdEscape = t => t.replace(/([\\`*_[\]<])/g, '\\$1');
+/** 서식 기호를 앞뒤 빈칸 안쪽에 붙인다 ("** 굵게**" 가 되지 않게) */
+function mdWrap(inner, mark) {
+  const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  return m[2] ? `${m[1]}${mark}${m[2]}${mark}${m[3]}` : inner;
+}
+/** 문단 안 HTML → 마크다운 (br 은 줄바꿈 "\n" 으로 돌려주고, 쓰는 쪽에서 맞게 바꾼다) */
+function inlineMd(html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = sanitizeHtml(html);
+  const walk = node => [...node.childNodes].map(ch => {
+    if (ch.nodeType === 3) return mdEscape(ch.data.replace(/\u200b/g, '').replace(/\u00a0/g, ' '));
+    if (ch.nodeType !== 1) return '';
+    const inner = walk(ch);
+    switch (ch.tagName) {
+      case 'B': case 'STRONG': return mdWrap(inner, '**');
+      case 'I': case 'EM': return mdWrap(inner, '*');
+      case 'S': return mdWrap(inner, '~~');
+      case 'MARK': return mdWrap(inner, '==');
+      case 'U': return inner ? `<u>${inner}</u>` : '';
+      case 'BR': return '\n';
+      case 'CODE': { const t = ch.textContent.replace(/\u200b/g, ''); if (!t) return ''; const tick = t.includes('`') ? '``' : '`'; return `${tick}${t}${tick}`; }
+      case 'A': { const href = ch.getAttribute('href'); return href ? `[${inner}](${new URL(href, location.origin).href})` : inner; }
+      default: return inner;
+    }
+  }).join('');
+  return walk(tpl.content).replace(/\n+$/, '');
+}
+/** 줄 맨 앞이 블록 기호로 읽히지 않게 (# 제목, - 목록, 1. 번호, > 인용) */
+const mdLineSafe = t => t.replace(/^(\s*)(#{1,6}\s|[-+]\s|\d+[.)]\s|>)/gm, '$1\\$2');
+
+/** 페이지(Editor.js 내용) → 마크다운 */
+function pageMarkdown(p) {
+  const data = pageData(p);
+  const out = [`# ${mdEscape(pageTitle(p))}`];
+  const listMd = (items, style, depth, start) => (items || []).map((it, i) => {
+    const item = typeof it === 'string' ? { content: it, items: [] } : it;
+    const mark = style === 'ordered' ? `${start + i}. ` : style === 'checklist' ? `- [${(item.meta || {}).checked ? 'x' : ' '}] ` : '- ';
+    const pad = ' '.repeat(depth);
+    const text = mdLineSafe(inlineMd(item.content)).replace(/\n/g, '  \n' + pad + ' '.repeat(style === 'ordered' ? mark.length : 2));
+    const kids = (item.items || []).length ? '\n' + listMd(item.items, style, depth + (style === 'ordered' ? mark.length : 2), 1) : '';
+    return pad + mark + text + kids;
+  }).join('\n');
+  for (const b of data.blocks) {
+    const d = b.data || {};
+    let md = '';
+    if (b.type === 'header') md = `${'#'.repeat(Math.min(6, Math.max(1, (d.level || 2))))} ${inlineMd(d.text).replace(/\n/g, ' ')}`;
+    else if (b.type === 'list') md = listMd(d.items, d.style, 0, ((d.meta || {}).start) || 1);
+    else if (b.type === 'quote') {
+      md = inlineMd(d.text).split('\n').map(l => '> ' + l).join('\n');
+      if (stripTags(d.caption).trim()) md += `\n>\n> — ${inlineMd(d.caption).replace(/\n/g, ' ')}`;
+    } else if (b.type === 'code') {
+      const code = String(d.code || '');
+      const fence = /```/.test(code) ? '````' : '```';
+      md = `${fence}\n${code}\n${fence}`;
+    } else if (b.type === 'delimiter') md = '---';
+    else if (b.type === 'table') {
+      const rows = (d.content || []).map(r => r.map(c => inlineMd(c).replace(/\n/g, '<br>').replace(/\|/g, '\\|')));
+      if (rows.length) {
+        const cols = Math.max(...rows.map(r => r.length));
+        const line = r => '| ' + Array.from({ length: cols }, (_, i) => r[i] || '').join(' | ') + ' |';
+        const head = d.withHeadings ? rows.shift() : [];
+        md = [line(head), line(Array(cols).fill('---')), ...rows.map(line)].join('\n');
+      }
+    } else if (b.type === 'image') {
+      const url = ((d.file || {}).url) || '';
+      if (url) md = `![${mdEscape(stripTags(d.caption)) || '이미지'}](${new URL(url, location.origin).href})`;
+    } else if (d.text != null) md = mdLineSafe(inlineMd(d.text)).replace(/\n/g, '  \n'); // 문단
+    if (md.trim()) out.push(md);
+  }
+  return out.join('\n\n') + '\n';
+}
+
+/** "⬇ 내보내기": 마크다운 파일로 저장 · 마크다운 복사 */
+function exportMenu(p, anchor) {
+  closeWikiPop();
+  const pop = document.createElement('div');
+  pop.className = 'wk-pop';
+  pop.innerHTML = `<button type="button" data-x="file">⬇ 마크다운 파일로 저장 (.md)</button>
+    <button type="button" data-x="copy">📋 마크다운으로 복사</button>`;
+  document.body.appendChild(pop);
+  placePop(pop, anchor);
+  pop.addEventListener('click', async e => {
+    const b = e.target.closest('[data-x]');
+    if (!b) return;
+    closeWikiPop();
+    if (wikiEditor && wikiEditorPage === p.id) await captureEditor(p); // 방금 친 글자까지
+    const md = pageMarkdown(p);
+    if (b.dataset.x === 'file') {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
+      a.download = `${pageTitle(p).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80) || 'page'}.md`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      setStatus('마크다운 파일로 저장했습니다');
+    } else {
+      try { await navigator.clipboard.writeText(md); setStatus('마크다운을 복사했습니다'); } catch (err) { setStatus('복사하지 못했습니다', true); }
+    }
   });
 }
 
@@ -1029,6 +1205,7 @@ async function mountEditor(cur, editable) {
     if (!editable) return;
     attachMarkdown(holder, editor);
     attachBlockDrag(holder, editor);
+    attachTextSelect(holder);
     attachCaretFollow(holder);
     holder.addEventListener('input', noteTyping);
     bindFormatBar(editor);
@@ -1043,14 +1220,16 @@ function createEditor(holder, cur, editable, sid) {
     data: pageData(cur),
     readOnly: !editable,
     minHeight: 120,
+    // 휴대폰: 글자를 고르면 뜨는 편집기 서식 막대가 브라우저의 복사 메뉴를 가린다 → 끈다 (서식은 위쪽 막대로)
+    ...(TOUCH ? { inlineToolbar: false } : {}),
     placeholder: "'/' 로 블록 넣기 · # 제목 · - 목록 · [] 체크 · **굵게**",
     tools: {
-      header: { class: Header, inlineToolbar: true, config: { levels: [1, 2, 3], defaultLevel: 2, placeholder: '제목' } },
-      list: { class: EditorjsList, inlineToolbar: true, config: { defaultStyle: 'unordered' } },
-      quote: { class: Quote, inlineToolbar: true },
+      header: { class: Header, inlineToolbar: !TOUCH, config: { levels: [1, 2, 3], defaultLevel: 2, placeholder: '제목' } },
+      list: { class: EditorjsList, inlineToolbar: !TOUCH, config: { defaultStyle: 'unordered' } },
+      quote: { class: Quote, inlineToolbar: !TOUCH },
       code: { class: CodeTool, config: { placeholder: '코드' } },
       delimiter: Delimiter,
-      table: { class: Table, inlineToolbar: true, config: { rows: 2, cols: 3 } },
+      table: { class: Table, inlineToolbar: !TOUCH, config: { rows: 2, cols: 3 } },
       image: {
         class: ImageTool,
         tunes: ['imageSize'],
@@ -1080,7 +1259,9 @@ async function captureEditor(cur) {
   if (!wikiEditor || wikiEditorPage !== cur.id) return;
   try {
     const out = await wikiEditor.save();
-    cur.content = JSON.stringify(out).replace(/\u200b/g, '');
+    const content = JSON.stringify(out).replace(/\u200b/g, '');
+    if (noteSig({ ...cur, content }) === noteSig(cur)) return; // 글자는 그대로 (여러 문단 고르기로 편집 칸만 바뀐 때 등)
+    cur.content = content;
     cur.body = plainText(out);
     touchPage(cur);
   } catch (e) { /* 저장 직전에 편집기가 사라짐 */ }
